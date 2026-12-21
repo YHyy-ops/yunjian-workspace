@@ -16,7 +16,7 @@ jar = out / 'device-tests.jar'
 if '--execute' not in sys.argv:
     with tempfile.TemporaryDirectory(dir=out) as folder:
         tmp = Path(folder)
-        src = [p for p in (b.APP / 'java').rglob('*.java') if 'import android.' not in p.read_text()]
+        src = [p for p in (b.APP / 'java').rglob('*.java') if not p.name.endswith('Activity.java') and 'import android.' not in p.read_text()]
         b.compile_java(src + [Path('tests/CoreTests.java')], [android, *libs], tmp / 'bin')
         b.run('jar', 'cf', tmp / 'tests.jar', '-C', tmp / 'bin', '.')
         b.run(tools / 'd8', '--release', '--min-api', '28', '--lib', android,

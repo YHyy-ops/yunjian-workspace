@@ -1,5 +1,8 @@
 """Exercise the bundled frontend against the real Java workspace using private, synthetic data."""
+import argparse
 import json
+import mimetypes
+from zipfile import ZipFile
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +13,10 @@ from reportlab.pdfgen import canvas
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--apk', type=Path, help='Load the HTML, JS, CSS, fonts and PDF libraries from a signed build')
+options = parser.parse_args()
+package = ZipFile(options.apk) if options.apk else None
 out = root / 'build' / 'screens'
 out.mkdir(parents=True, exist_ok=True)
 pdf = root / 'build/test-document.pdf'
@@ -43,13 +50,20 @@ def assets(route):
     if url.startswith(host+'/api/pdfFile?'):
         return route.fulfill(path=pdf,content_type='application/pdf')
     path = (dist / url[len(host)+1:].split('?')[0]).resolve()
-    if dist not in path.parents or not path.is_file():
+    if dist not in path.parents or (not package and not path.is_file()):
         return route.fulfill(status=404)
     headers = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
                'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
                "style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:; "
                "font-src 'self' blob: data:; img-src 'self' data: blob:; frame-src 'none'; "
                "base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'"}
+    if package:
+        try:
+            data = package.read('assets/' + path.relative_to(dist).as_posix())
+        except KeyError:
+            return route.fulfill(status=404)
+        mime = mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+        return route.fulfill(body=data, content_type=mime, headers=headers)
     route.fulfill(path=path,headers=headers)
 
 
@@ -77,6 +91,13 @@ def exercise(browser):
         expect(page.get_by_text('发现新版本 1.1.0')).to_be_visible()
         expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
             'https://github.com/YHyy-ops/yunjian-workspace/releases/download/v1.1.0/Yunjian-Workspace-1.1.0.apk')
+        back()
+        page.reload()
+        btn('打开 随手记').wait_for()
+        btn('版本与更新').tap()
+        btn('检查更新').tap()
+        expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
+            'https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.1.0.apk')
         back()
         btn('打开 随手记').tap()
         page.locator('button[title="sample.pdf"]').first.tap(timeout=4500)
@@ -141,7 +162,7 @@ def exercise(browser):
             assert page.locator('.home').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
             if width==800: shot('portrait')
         assert not errors, errors
-        print('PASS: update, PDF, offline edit, history, diff, selective commit, draft recovery, new project, 5 viewport sizes')
+        print('PASS:', (str(options.apk) if package else 'dist'), 'both update paths, PDF, offline edit, history, diff, selective commit, draft recovery, new project, 5 viewport sizes')
     except Exception:
         shot('failure')
         print(page.locator('body').inner_text()[:700],errors,flush=True)
@@ -154,5 +175,7 @@ try:
         exercise(browser)
         browser.close()
 finally:
+    if package:
+        package.close()
     process.stdin.close()
     process.wait(timeout=25)

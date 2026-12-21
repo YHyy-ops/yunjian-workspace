@@ -21,7 +21,7 @@ import java.nio.file.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-public final class MainActivity extends Activity {
+public class MainActivity extends Activity {
     private static final ExecutorService requests = Executors.newSingleThreadExecutor();
     private static Workbench workbench;
     private static final int EXPORT = 101, IMPORT = 102;
@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
     private FrameLayout container;
     private Transfer pending;
     private boolean ready;
+    private BasicEditor basic;
+    private Button alternate;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -56,11 +58,29 @@ public final class MainActivity extends Activity {
                     workbench = new Workbench(getFilesDir(), new Hub(new KeyVault(getApplicationContext())),
                             info.versionName, info.getLongVersionCode());
                 }
-                runOnUiThread(this::load);
+                runOnUiThread(() -> {
+                    if (this instanceof QuickEditActivity) basic("");
+                    else load();
+                });
+                registerShortcut();
             } catch (Exception | LinkageError e) {
                 runOnUiThread(() -> failed(safeError(e)));
             }
         });
+    }
+
+    private void registerShortcut() {
+        try {
+            android.content.pm.ShortcutManager manager = getSystemService(android.content.pm.ShortcutManager.class);
+            if (manager != null && manager.getDynamicShortcuts().isEmpty()) {
+                Intent launch = new Intent(this, QuickEditActivity.class).setAction(Intent.ACTION_VIEW);
+                android.content.pm.ShortcutInfo item = new android.content.pm.ShortcutInfo.Builder(this, "basic")
+                        .setShortLabel("基础编辑器")
+                        .setIcon(android.graphics.drawable.Icon.createWithResource(this, getApplicationInfo().icon))
+                        .setIntent(launch).build();
+                manager.addDynamicShortcuts(java.util.Collections.singletonList(item));
+            }
+        } catch (RuntimeException ignored) { /* Not every launcher implements app shortcuts. */ }
     }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -82,21 +102,36 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void closeWeb() {
+        WebView previous = web;
+        ready = false;
+        web = null;
+        alternate = null;
+        container.removeAllViews();
+        if (previous != null) previous.destroy();
+    }
+
+    private void basic(String message) {
+        if (gone() || basic != null || workbench == null) return;
+        closeWeb();
+        theme(false);
+        basic = new BasicEditor(this, workbench, requests, container, message);
+        basic.home();
+    }
+
     void failed(String message) {
-        if (gone()) return;
+        if (gone() || basic != null) return;
+        if (workbench != null) {
+            basic(message);
+            return;
+        }
         trace(message);
         TextView text = new TextView(this);
         text.setText("云笺 Workspace\n\n" + message + "\n\n轻点重试");
         text.setGravity(Gravity.CENTER);
         text.setPadding(dp(20), 0, dp(20), 0);
         text.setOnClickListener(v -> recreate());
-        container.removeAllViews();
-        if (web != null) {
-            WebView old = web;
-            web = null;
-            ready = false;
-            old.destroy();
-        }
+        closeWeb();
         container.addView(text);
     }
 
@@ -134,6 +169,16 @@ public final class MainActivity extends Activity {
         container.removeAllViews();
         container.addView(web);
         web.loadUrl(AssetClient.ROOT + "index.html");
+        // On slow devices the user can choose a native editing session while WebView starts.
+        container.postDelayed(() -> {
+            if (gone() || ready || web == null || basic != null) return;
+            alternate = new Button(this);
+            alternate.setText("打开基础编辑器");
+            alternate.setOnClickListener(v -> basic(""));
+            FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            pos.bottomMargin = dp(28);
+            container.addView(alternate, pos);
+        }, 12000);
     }
 
     private void theme(boolean dark) {
@@ -153,6 +198,13 @@ public final class MainActivity extends Activity {
     }
 
     private void goBack() {
+        if (basic != null) {
+            if (!basic.back()) {
+                if (this instanceof QuickEditActivity) finish();
+                else moveTaskToBack(true);
+            }
+            return;
+        }
         if (web == null || !ready) { moveTaskToBack(true); return; }
         web.evaluateJavascript("!!(window.yunjianBack && window.yunjianBack())", used -> {
             if (!"true".equals(used) && !gone()) moveTaskToBack(true);
@@ -175,6 +227,12 @@ public final class MainActivity extends Activity {
     }
 
     private void deliver(int id, JSONObject result, Throwable err) {
+        if (id == -1) {
+            if (err != null) runOnUiThread(() -> {
+                if (!gone()) Toast.makeText(this, safeError(err), Toast.LENGTH_LONG).show();
+            });
+            return;
+        }
         int status = err instanceof Problem ? ((Problem)err).status : 500;
         JSONObject envelope = err == null ? json("result", result) : json("status", status, "error", safeError(err));
         String quoted = JSONObject.quote(envelope.toString()).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
@@ -186,7 +244,14 @@ public final class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void appearance(boolean dark) {
-            runOnUiThread(() -> { if (!gone()) { ready = true; trace("UI ready"); theme(dark); } });
+            runOnUiThread(() -> {
+                if (gone() || web == null) return;
+                ready = true;
+                if (alternate != null) container.removeView(alternate);
+                alternate = null;
+                trace("UI ready");
+                theme(dark);
+            });
         }
 
         @JavascriptInterface public void call(int id, String route, String arguments) {
@@ -267,6 +332,11 @@ public final class MainActivity extends Activity {
                 original = null;
             }
         }
+    }
+
+    void exportText(String repo, String path, String text) {
+        try { choose(new Transfer(-1, false, json("repo", repo, "path", path), json("text", text))); }
+        catch (Exception e) { deliver(-1, null, e); }
     }
 
     private void choose(Transfer t) {

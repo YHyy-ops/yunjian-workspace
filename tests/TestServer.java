@@ -15,9 +15,11 @@ public final class TestServer {
             public void connect(JSONObject info,String token) {throw new UnsupportedOperationException();}
             public void signOut(){}
         }) {
+            private int checks;
             @Override JSONObject update(long code) throws Exception {
                 return updateInfo(json("versionName", "1.1.0", "versionCode", 10100,
-                  "apk", "Yunjian-Workspace-1.1.0.apk", "sha256", sha(new byte[0]), "bytes", 5200000), code);
+                  "apk", "Yunjian-Workspace-1.1.0.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
+                  "repositoryDownload", ++checks > 1), code);
             }
             @Override JSONObject inspect(String name) { throw new Problem(503, "离线测试"); }
         };

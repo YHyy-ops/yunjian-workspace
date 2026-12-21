@@ -160,6 +160,14 @@ public final class CoreTests {
         JSONObject fresh = Hub.updateInfo(stable, 10000);
         check(fresh.getBoolean("newer") && fresh.getString("url").equals(Hub.REPO_URL
                 + "/releases/download/v1.2.0/Yunjian-Workspace-1.2.0.apk"), "update links pinned to project");
+        JSONObject fromRepo = Hub.updateInfo(stable.put("repositoryDownload", true), 10000);
+        check(fromRepo.getString("url").equals(Hub.REPO_URL
+                + "/raw/refs/heads/main/downloads/Yunjian-Workspace-1.2.0.apk"), "repository update pinned to downloads");
+        check(fromRepo.getBoolean("newer") && fromRepo.getLong("bytes") == 10000 &&
+                fromRepo.getString("sha256").equals(stable.getString("sha256")), "repository update preserves integrity fields");
+        reject(() -> Hub.updateInfo(stable.put("bytes", 0), 10000), 400, "empty update rejected");
+        reject(() -> Hub.updateInfo(stable.put("bytes", 128 * 1024 * 1024), 10000), 400, "oversize update rejected");
+        stable.put("bytes", 10000);
         reject(() -> Hub.updateInfo(stable.put("apk", "../unknown.apk"), 10000), 400, "invalid update filename");
         reject(() -> Hub.updateInfo(stable.put("apk", "Yunjian-Workspace-1.2.0.apk").put("sha256", "bad"), 10000),
                 400, "malformed update checksum");

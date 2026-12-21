@@ -6,6 +6,8 @@ build/
 local.properties
 .idea/
 *.apk
+!downloads/Yunjian-Workspace-*.apk
+*-debug.apk
 *.aab
 *.apk.idsig
 *.jks

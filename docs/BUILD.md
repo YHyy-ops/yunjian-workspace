@@ -23,6 +23,8 @@ python3 tests/ui.py
 
 文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端和合成文档。运行后可查看 `build/screens`。不会调用任何个人账号。
 
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.0.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+
 如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。发布之后可加 `--update`，核对新旧版本检查结果。
 
 要在测试 AVD 上复测文件和 Git 核心，启动 Android 模拟器并安装 SDK Platform Tools 后执行以下命令。测试包只在模拟器的临时目录运行，不写入正式应用的数据目录。
@@ -46,8 +48,10 @@ unset YUNJIAN_PASSWORD
 ```
 
 1. 用 `apksigner verify --verbose --print-certs` 核对签名证书，再用 `zipalign -c -P 16 4` 验证对齐。使用与之前相同的证书。用测试设备分别进行首次安装、覆盖安装和数据保留测试。
-2. 从对应源码提交创建 `v主版本.次版本.补丁号` 的 GitHub Release，附上 `build/Yunjian-Workspace-版本号.apk` 及同名的 `.sha256` 校验文件。
-3. 验证公开下载的 APK 与构建产物逐字节一致后，将 `build/latest.json` 复制到 `updates/stable.json` 并提交至 `main`。应用仅接受约定文件名、有效校验值与更高版本号。
+2. 创建 `v主版本.次版本.补丁号` 的 GitHub Release 草稿。优先使用附件发布 `build/Yunjian-Workspace-版本号.apk` 及同名的 `.sha256` 校验文件。若附件接口不可用，将这两个文件单独复制到仓库的 `downloads/` 目录并提交到 `main`。仅添加正式签名的文件，每个版本使用新文件名。
+3. 验证公开下载的 APK 与构建产物逐字节一致后，将 `build/latest.json` 复制到 `updates/stable.json` 并提交至 `main`。若使用 `downloads/` 目录，需在清单顶层增加 `"repositoryDownload": true`。应用检查约定文件名、校验值格式与版本号。更新 README 和发布说明首行中的下载链接，将发布标签指向本次提交并发布。
 4. 在旧版本中点击「检查更新」，确认链接指向刚发布的 APK。安装新版本后，检查项目、保存历史和设置是否保留。
+
+安装 Android Build Tools 后可以离线复查正式包。使用当前版本对应的源码和校验文件。在发布前执行 `python3 tools/verify_release.py --manifest build/latest.json`，在本仓库的 `downloads/` 模式下发布后可直接执行 `python3 tools/verify_release.py`。也可传入已下载的 APK 路径。脚本检查尺寸、摘要、正式签名、包名、版本号、权限和必要文件。
 
 第三方构建者应使用自己的应用 ID、签名和更新仓库。仓库位置由 `Hub.java` 和 `Workspace.vue` 中的发布链接指定。

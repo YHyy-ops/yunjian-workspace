@@ -38,6 +38,18 @@ public final class GitHubReadTest {
                 JSONObject update = hub.update(0);
                 require(update.getBoolean("newer"), 500, "old version must see an update");
                 require(!hub.update(update.getLong("versionCode")).getBoolean("newer"), 500, "current version");
+                JSONObject copy = new JSONObject(files.text("updates/stable.json").getString("text"));
+                require(copy.getString("sha256").equals(update.getString("sha256"))
+                        && copy.getString("versionName").equals(update.getString("versionName"))
+                        && copy.getLong("versionCode") == update.getLong("versionCode"), 500, "API and Git disagree");
+                if (copy.optBoolean("repositoryDownload")) {
+                    String file = "downloads/" + update.getString("apk");
+                    Path apk = files.existing(file);
+                    require(Files.size(apk) == update.getLong("bytes")
+                            && sha(Files.readAllBytes(apk)).equals(update.getString("sha256"))
+                            && update.getString("url").equals(Hub.REPO_URL + "/raw/refs/heads/main/" + file),
+                            500, "repository APK does not match published update");
+                }
                 System.out.println("Update metadata passed: " + update.getString("url"));
             }
         } finally { cleanTemp(root.toFile()); }

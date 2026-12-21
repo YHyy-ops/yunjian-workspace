@@ -56,7 +56,7 @@ def compile_java(paths, libs, dest):
 
 def tests(args, libs, tmp):
     src = APP / 'java' / PACKAGE.replace('.', '/')
-    java = [p for p in src.glob('*.java') if 'import android.' not in p.read_text()]
+    java = [p for p in src.glob('*.java') if not p.name.endswith('Activity.java') and 'import android.' not in p.read_text()]
     compile_java(java + list(Path('tests').glob('*.java')), libs, tmp)
     cp = os.pathsep.join(map(str, [tmp, *libs]))
     if args.github:
