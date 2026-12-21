@@ -76,7 +76,8 @@ def exercise(browser):
     page.route('**/*', assets)
     page.expose_function('testBridge', api)
     page.add_init_script("""window.Yunjian={
-        appearance(){},call(id,route,body){window.testBridge(route,body).then(data=>window.yunjianReply(id,data))}
+        appearance(){},homeReady(){window.homeMounted=!!document.querySelector('.home')},
+        call(id,route,body){window.testBridge(route,body).then(data=>window.yunjianReply(id,data))}
     }""")
     btn = lambda t: page.get_by_role('button',name=t,exact=True)
     shot = lambda name: page.screenshot(path=out/(name+'.png'),animations='disabled')
@@ -84,6 +85,7 @@ def exercise(browser):
     try:
         page.goto(host+'/index.html')
         btn('打开 随手记').wait_for(timeout=30000)
+        page.wait_for_function('window.homeMounted === true')
         page.evaluate('document.fonts.ready')
         shot('home')
         btn('版本与更新').tap()
@@ -94,6 +96,7 @@ def exercise(browser):
         back()
         page.reload()
         btn('打开 随手记').wait_for()
+        page.wait_for_function('window.homeMounted === true')
         btn('版本与更新').tap()
         btn('检查更新').tap()
         expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
@@ -200,8 +203,11 @@ def exercise(browser):
         assert not errors, errors
         print('PASS:', (str(options.apk) if package else 'dist'), 'both update paths, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 5 viewport sizes')
     except Exception:
-        shot('failure')
-        print(page.locator('body').inner_text()[:700],errors,flush=True)
+        try:
+            shot('failure')
+            print(page.locator('body').inner_text()[:700],errors,flush=True)
+        except Exception as capture:
+            print('Unable to capture diagnostic screenshot:', str(capture)[:300], flush=True)
         raise
 
 

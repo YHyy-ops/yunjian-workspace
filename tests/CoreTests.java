@@ -68,6 +68,27 @@ public final class CoreTests {
         String text(String name) throws Exception { return files.text(name).getString("text"); }
     }
 
+    static void startupTests() throws Exception {
+        File dir = Files.createDirectory(base.resolve("startup")).toFile();
+        StartupGuard first = new StartupGuard(dir);
+        check(first.begin(true) == StartupGuard.Mode.SHORTCUT && dir.list().length == 0,
+                "shortcut opens directly without marking a WebView start");
+        check(first.begin(false) == StartupGuard.Mode.FULL, "first normal launch enters full editor");
+        File[] entries = dir.listFiles();
+        check(entries.length == 1 && entries[0].length() == 0, "startup marker has no document content");
+        StartupGuard next = new StartupGuard(dir);
+        check(next.begin(false) == StartupGuard.Mode.RECOVERY, "interrupted startup uses native mode");
+        check(next.begin(true) == StartupGuard.Mode.SHORTCUT && next.begin(false) == StartupGuard.Mode.RECOVERY,
+                "quick editor does not cancel recovery");
+        check(next.clear() && new StartupGuard(dir).begin(false) == StartupGuard.Mode.FULL,
+                "explicit retry can start full editor");
+        check(next.clear() && next.clear() && new StartupGuard(dir).begin(false) == StartupGuard.Mode.FULL,
+                "mounted home clears pending state for next launch");
+        check(new StartupGuard(null).begin(false) == StartupGuard.Mode.NO_STORAGE &&
+                new StartupGuard(entries[0]).begin(false) == StartupGuard.Mode.NO_STORAGE,
+                "unavailable state directory uses native mode");
+    }
+
     static void localTests() throws Exception {
         LocalFiles f = new LocalFiles(base.resolve("files"));
         Files.createDirectories(f.tree);
@@ -220,6 +241,7 @@ public final class CoreTests {
         base = Files.createTempDirectory(parent, "yj-test-");
         try {
             GitEnvironment.install(base.resolve("config").toFile());
+            startupTests();
             localTests();
             gitTests();
             applicationTests();

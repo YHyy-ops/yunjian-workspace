@@ -3,7 +3,6 @@ package io.github.yhyyops.yunjian;
 import static io.github.yhyyops.yunjian.Support.*;
 
 import android.app.AlertDialog;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -215,12 +214,7 @@ final class BasicEditor {
     }
 
     void home() {
-        header(0, "云笺 Workspace", "基础编辑器  ·  本机仓库", button("完整模式", true, () -> {
-            if (owner instanceof QuickEditActivity) {
-                owner.startActivity(new Intent(owner, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-                owner.finish();
-            } else owner.recreate();
-        }));
+        header(0, "云笺 Workspace", "基础编辑器  ·  本机仓库", button("完整模式", true, owner::retryFullMode));
         String info = reason.isEmpty() ? "" : reason + "\n";
         TextView note = label(info + "可离线编辑和提交。打开仓库后点「Git 同步」拉取或推送代码。", 14, MUTED, false);
         note.setLineSpacing(dp(4), 1);

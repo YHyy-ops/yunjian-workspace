@@ -2,7 +2,7 @@
 
 面向 Android 平板的本地编辑器和 Git 工作台。把仓库下载到平板，断网时也能阅读、编辑和提交。重新联网后，可以在应用里核对差异、拉取更新和推送到 GitHub。
 
-[下载 Android 安装包 · 1.0.1 · 4.89 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.1.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
+[下载 Android 安装包 · 1.0.2 · 4.89 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.2.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
 
 ![云笺首页，示例为本地随手记](docs/home.png)
 
@@ -17,6 +17,15 @@
 ### 系统 WebView 暂时不可用时
 
 云笺内置独立的安卓基础编辑器。完整界面无法加载时会尝试切换到基础编辑器。启动较久时也可以点「打开基础编辑器」。首次启动后，在支持快捷方式的桌面上长按应用图标，选择「基础编辑器」即可直接进入。
+
+如果应用首次打开时意外退出，请再次点图标。1.0.2 起，云笺检测到上次完整模式启动中断后，会直接进入基础编辑器。即使是启动中途被系统回收或手动关闭，也可能触发保护。仓库和已保存的文件仍在本机。更新系统 WebView 后，点首页右上角「完整模式」重试。完整首页加载完成后，下次启动会恢复完整模式。
+
+<details>
+<summary>查看启动中断后再次打开的界面</summary>
+
+![在 Android 16 测试平板上从主入口恢复到原生基础编辑器](docs/recovery.png)
+
+</details>
 
 从 1.0.1 起，基础编辑器也支持连接 GitHub、克隆仓库、查看差异、按文件提交、拉取和推送。两个模式共用本机仓库和保存历史。切换前请点「保存」，完整模式中尚未保存到文件的草稿需在完整模式中恢复。
 

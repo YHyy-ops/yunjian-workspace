@@ -246,6 +246,9 @@ onMounted(async()=>{
   window.addEventListener('popstate',pop)
   window.addEventListener('keydown',shortcut)
   await refresh()
+  await nextTick()
+  if (!running) return
+  window.Yunjian.homeReady()
   if(!failure.value)fromLink()
   const pending=get('import')
   if(pending?.job && pending.state==='pending'){

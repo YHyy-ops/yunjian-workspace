@@ -113,9 +113,15 @@ public final class NativeSmoke extends Instrumentation {
             if (!context.getPackageName().equals("io.github.yhyyops.yunjian.debug") ||
                     new File(context.getFilesDir(), "projects").exists())
                 throw new AssertionError("This test requires a new, empty debug installation");
-            startActivitySync(new Intent(Intent.ACTION_VIEW).setClassName(context.getPackageName(),
-                "io.github.yhyyops.yunjian.QuickEditActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // Simulate an abrupt process exit before the HTML editor could acknowledge startup.
+            File marker = new File(context.getNoBackupFilesDir(), "web-starting");
+            if (!marker.createNewFile()) throw new AssertionError("Use an empty test installation");
+            startActivitySync(new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),
+                "io.github.yhyyops.yunjian.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            expect("上次完整模式启动中断");
             expect("随手记");
+            if (!marker.isFile()) throw new AssertionError("Recovery must not erase the startup marker");
+            progress("recovered from an interrupted start without creating a WebView");
             File tree = localTree();
             imageFixture(tree);
             progress("opened the native editor and created a synthetic image");

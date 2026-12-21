@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private Transfer pending;
     private boolean ready;
     private BasicEditor basic;
+    private StartupGuard startup;
     private Button alternate;
 
     @Override protected void onCreate(Bundle saved) {
@@ -59,9 +60,18 @@ public class MainActivity extends Activity {
                     workbench = new Workbench(getFilesDir(), new Hub(new KeyVault(getApplicationContext())),
                             info.versionName, info.getLongVersionCode());
                 }
+                startup = new StartupGuard(getNoBackupFilesDir());
+                StartupGuard.Mode mode = startup.begin(this instanceof QuickEditActivity);
                 runOnUiThread(() -> {
-                    if (this instanceof QuickEditActivity) basic("");
-                    else load();
+                    if (gone()) return;
+                    switch (mode) {
+                        case SHORTCUT: basic(""); break;
+                        case RECOVERY:
+                            basic("上次完整模式启动中断，已打开基础编辑器。可在更新系统 WebView 后点「完整模式」重试。");
+                            break;
+                        case NO_STORAGE: basic("无法记录启动状态，请检查设备的可用空间。"); break;
+                        default: load();
+                    }
                 });
                 registerShortcut();
             } catch (Exception | LinkageError e) {
@@ -91,6 +101,21 @@ public class MainActivity extends Activity {
     private void trace(String message) {
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             android.util.Log.d("Yunjian", message);
+    }
+
+    void retryFullMode() {
+        requests.execute(() -> {
+            boolean cleared = startup.clear();
+            runOnUiThread(() -> {
+                if (gone()) return;
+                if (!cleared) {
+                    Toast.makeText(this, "无法重试，请检查设备可用空间", Toast.LENGTH_LONG).show();
+                } else if (this instanceof QuickEditActivity) {
+                    startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+                    finish();
+                } else recreate();
+            });
+        });
     }
 
     void onLocalPage(WebView page) {
@@ -140,7 +165,7 @@ public class MainActivity extends Activity {
     private void load() {
         if (gone()) return;
         try { web = new WebView(this); }
-        catch (RuntimeException ex) { failed("无法启动 Android System WebView，请在系统中启用或更新它。"); return; }
+        catch (RuntimeException | LinkageError ex) { failed("无法启动 Android System WebView，请在系统中启用或更新它。"); return; }
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -248,13 +273,19 @@ public class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void appearance(boolean dark) {
+            runOnUiThread(() -> { if (!gone() && web != null) theme(dark); });
+        }
+
+        @JavascriptInterface public void homeReady() {
             runOnUiThread(() -> {
-                if (gone() || web == null) return;
+                if (gone() || web == null || ready) return;
                 ready = true;
                 if (alternate != null) container.removeView(alternate);
                 alternate = null;
+                requests.execute(() -> {
+                    if (!startup.clear()) trace("Could not clear startup marker");
+                });
                 trace("UI ready");
-                theme(dark);
             });
         }
 
