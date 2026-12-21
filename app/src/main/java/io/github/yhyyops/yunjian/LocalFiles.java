@@ -1,0 +1,184 @@
+package io.github.yhyyops.yunjian;
+
+import static io.github.yhyyops.yunjian.Support.*;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import org.json.*;
+
+final class LocalFiles {
+    static final int TEXT_LIMIT = 2 * 1024 * 1024;
+    static final int IMPORT_LIMIT = 64 * 1024 * 1024;
+    private static final String TEXT = " md markdown txt csv tsv py tex bib json yaml yml toml c cpp h js ts m rs go cxx cc hpp hxx hh cu cuh cs java kt kts scala sql r jl lua swift rb php jsonc jsonl ini jsx jsxinc tsx mjs cjs mts cts html htm xml vue css scss sass less svelte dart sh zsh fish ps1 bat uvproj uvprojx uvopt uvoptx sct ioc ld cmproject xsd xsl xslt vcxproj csproj props resx plist gradle kml gpx rst mdx log cmake hcl conf proto msg srv launch urdf xacro ino f f90 s asm pl ipynb matlab properties cfg lock patch diff graphql bzl pro ";
+    private static final String NAMES = " readme license licence copyright changelog authors notice makefile dockerfile cmakelists.txt procfile gemfile rust-toolchain justfile ";
+    private static final Set<String> DOTS = new HashSet<>(Arrays.asList(".gitignore", ".gitattributes", ".editorconfig", ".prettierrc", ".clang-format", ".dockerignore", ".gitmodules", ".env.example"));
+    private static final Set<String> SKIP = new HashSet<>(Arrays.asList("node_modules", "__pycache__", "venv", "vendor-cache"));
+    final Path tree, history;
+    LocalFiles(Path project) {
+        tree = project.resolve("tree");
+        history = project.resolve("history");
+    }
+
+    static boolean permitted(String path) {
+        if (path == null || path.isEmpty() || path.length() > 3000 || path.startsWith("/")) return false;
+        String[] parts = path.split("/", -1);
+        if (parts.length > 96) return false;
+        for (int i = 0; i < parts.length; i++) {
+            String name = parts[i];
+            if (name.isEmpty() || name.startsWith("~") || name.getBytes(UTF8).length > 250
+                    || name.matches("(?s).*[\\\\\\x00-\\x1f\\x7f].*") || SKIP.contains(name)) return false;
+            if (name.startsWith(".") && (i != parts.length - 1 || !DOTS.contains(name))) return false;
+        }
+        String lower = path.toLowerCase(Locale.ROOT);
+        return !lower.matches(".*\\.(key|pfx|pem|p12|keystore|jks|p8|ppk|kdbx|der)$")
+            && !lower.matches("(.*/)?(id_rsa|id_ecdsa|id_ed25519|credentials\\.json|local\\.properties|secrets?\\.json)$");
+    }
+
+    Path resolve(String file) throws IOException {
+        require(permitted(file), 400, "该路径不可用或含敏感文件");
+        Path path = tree;
+        for (String part : file.split("/")) {
+            path = path.resolve(part);
+            require(!Files.isSymbolicLink(path), 400, "不能读写符号链接");
+        }
+        require(path.normalize().startsWith(tree), 400, "文件路径无效");
+        return path;
+    }
+
+    Path existing(String file) throws IOException {
+        Path p = resolve(file);
+        require(Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS), 404, "文件不存在，请刷新列表");
+        return p;
+    }
+
+    static String kind(String path) {
+        String name = path.substring(path.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";
+        if (ext.equals("md") || ext.equals("markdown")) return "md";
+        if (ext.equals("pdf")) return "pdf";
+        if (ext.matches("jpg|jpeg|png|gif|webp|svg")) return "image";
+        if ((!ext.isEmpty() && !ext.contains(" ") && TEXT.contains(" " + ext + " "))
+                || (!name.contains(" ") && NAMES.contains(" " + name + " ")) || DOTS.contains(name)) return "text";
+        return "binary";
+    }
+
+    static boolean textKind(String kind) { return "text".equals(kind) || "md".equals(kind); }
+
+    private JSONObject meta(String name, Path file) throws Exception {
+        long length = Files.size(file);
+        String kind = kind(name);
+        if (textKind(kind) && length > TEXT_LIMIT) kind = "oversize";
+        return json("path", name, "size", length, "kind", kind,
+            "writable", textKind(kind) && !file.getFileName().toString().startsWith("."),
+            "modified", Files.getLastModifiedTime(file).toMillis());
+    }
+
+    private void walk(Path folder, JSONArray list) throws Exception {
+        File[] entries = folder.toFile().listFiles();
+        require(entries != null, 500, "无法读取项目目录");
+        Arrays.sort(entries);
+        for (File entry : entries) {
+            Path p = entry.toPath();
+            String name = tree.relativize(p).toString();
+            if (!permitted(name) || Files.isSymbolicLink(p)) continue;
+            if (entry.isDirectory()) walk(p, list);
+            else if (entry.isFile()) {
+                require(list.length() < 30000, 413, "仓库可见文件超过 3 万个，暂时无法载入");
+                list.put(meta(name, p));
+            }
+        }
+    }
+
+    JSONArray list() throws Exception {
+        JSONArray items = new JSONArray();
+        walk(tree, items);
+        return items;
+    }
+
+    static String decoded(byte[] data) {
+        String text = string(data);
+        require(text.indexOf('\0') == -1, 415, "此文件包含二进制内容");
+        if (text.startsWith("\ufeff")) text = text.substring(1);
+        return text.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    private byte[] read(Path p) throws Exception {
+        require(Files.size(p) <= TEXT_LIMIT, 413, "文本大于 2 MB，请导出后阅读");
+        return bytes(Files.newInputStream(p), TEXT_LIMIT);
+    }
+
+    JSONObject text(String file) throws Exception {
+        Path path = existing(file);
+        require(textKind(kind(file)), 415, "此文件不是可编辑的文本");
+        byte[] data = read(path);
+        return meta(file, path).put("version", sha(data)).put("text", decoded(data));
+    }
+
+    private Path snapshots(String file) { return history.resolve(sha(file.getBytes(UTF8))); }
+
+    private List<Path> versions(String file) throws IOException {
+        List<Path> versions = new ArrayList<>();
+        Path dir = snapshots(file);
+        if (Files.isDirectory(dir)) {
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+                for (Path p : ds) if (p.getFileName().toString().matches("[0-9]{13,17}")) versions.add(p);
+            }
+        }
+        versions.sort(Collections.reverseOrder());
+        return versions;
+    }
+
+    JSONObject history(String file, String key) throws Exception {
+        resolve(file);
+        JSONArray list = new JSONArray();
+        for (Path p : versions(file)) {
+            String id = p.getFileName().toString();
+            if (key.equals(id)) return json("text", decoded(read(p)));
+            list.put(json("id", id, "time", Long.valueOf(id), "size", Files.size(p)));
+        }
+        require(key.isEmpty(), 404, "找不到保存历史");
+        return json("entries", list);
+    }
+
+    JSONObject save(JSONObject data, boolean create) throws Exception {
+        String name = data.getString("path");
+        String text = data.getString("text");
+        Path dst = resolve(name);
+        require(textKind(kind(name)) && !dst.getFileName().toString().startsWith("."), 415, "请选择支持的文本格式");
+        require(text.indexOf('\0') == -1 && UTF8.newEncoder().canEncode(text), 415, "请使用有效的 UTF-8 文本");
+        boolean exists = Files.exists(dst, LinkOption.NOFOLLOW_LINKS);
+        require(create ? !exists : exists, 409, create ? "文件已存在，请换一个文件名" : "文件已移走，请另存草稿");
+        byte[] original = null;
+        if (!create) {
+            original = read(existing(name));
+            require(sha(original).equals(data.optString("version")), 409, "本地版本已变化，请先另存草稿");
+            decoded(original);
+            String before = string(original);
+            if (before.contains("\r\n")) text = text.replace("\r\n", "\n").replace("\n", "\r\n");
+            if (before.startsWith("\ufeff")) text = "\ufeff" + text;
+        }
+        byte[] next = text.getBytes(UTF8);
+        require(next.length <= TEXT_LIMIT, 413, "文本超过 2 MB");
+        if (!create && !Arrays.equals(next, original)) {
+            Path dir = snapshots(name);
+            long time = System.currentTimeMillis();
+            while (Files.exists(dir.resolve(Long.toString(time)))) time++;
+            write(dir.resolve(Long.toString(time)), original);
+            List<Path> versions = versions(name);
+            for (int i = 20; i < versions.size(); i++) Files.deleteIfExists(versions.get(i));
+        }
+        if (!Arrays.equals(next, original)) write(dst, next);
+        return meta(name, dst).put("version", sha(next));
+    }
+
+    JSONObject importFile(String name, InputStream source) throws Exception {
+        require(!name.contains("/") && !"binary".equals(kind(name)) && !name.startsWith("."), 415, "请选择文本文件、图片或 PDF");
+        Path path = resolve(name);
+        require(!Files.exists(path), 409, "同名文件已存在，请重命名后再导入");
+        byte[] b = bytes(source, textKind(kind(name)) ? TEXT_LIMIT : IMPORT_LIMIT);
+        if (textKind(kind(name))) decoded(b);
+        write(path, b);
+        return meta(name, path);
+    }
+}

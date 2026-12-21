@@ -1,0 +1,291 @@
+package io.github.yhyyops.yunjian;
+
+import static io.github.yhyyops.yunjian.Support.*;
+
+import android.annotation.SuppressLint;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageInfo;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.*;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public final class MainActivity extends Activity {
+    private static final ExecutorService requests = Executors.newSingleThreadExecutor();
+    private static Workbench workbench;
+    private static final int EXPORT = 101, IMPORT = 102;
+    private WebView web;
+    private FrameLayout container;
+    private Transfer pending;
+    private boolean ready;
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        container = new FrameLayout(this);
+        container.setBackgroundColor(0xfff6f8fc);
+        setContentView(container);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            container.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets size = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                v.setPadding(size.left, size.top, size.right, size.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
+        ProgressBar bar = new ProgressBar(this);
+        container.addView(bar, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        requests.execute(() -> {
+            try {
+                if (workbench == null) {
+                    PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    workbench = new Workbench(getFilesDir(), new Hub(new KeyVault(getApplicationContext())),
+                            info.versionName, info.getLongVersionCode());
+                }
+                runOnUiThread(this::load);
+            } catch (Exception | LinkageError e) {
+                runOnUiThread(() -> failed(safeError(e)));
+            }
+        });
+    }
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private boolean gone() { return isDestroyed() || isFinishing(); }
+    private void failed(String message) {
+        if (gone()) return;
+        TextView text = new TextView(this);
+        text.setText("云笺 Workspace\n\n" + message + "\n\n轻点重试");
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(dp(20), 0, dp(20), 0);
+        text.setOnClickListener(v -> recreate());
+        container.removeAllViews();
+        container.addView(text);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void load() {
+        if (gone()) return;
+        try { web = new WebView(this); }
+        catch (RuntimeException ex) { failed("无法启动 Android System WebView，请在系统中启用或更新它。"); return; }
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        s.setGeolocationEnabled(false);
+        s.setBlockNetworkLoads(true);
+        s.setTextZoom(100);
+        web.setWebViewClient(new AssetClient(this, workbench));
+        web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new Bridge(), "Yunjian");
+        web.setBackgroundColor(0xfff6f8fc);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        container.removeAllViews();
+        container.addView(web);
+        web.loadUrl(AssetClient.ROOT + "index.html");
+        web.postDelayed(() -> {
+            if (!ready && !gone()) failed("页面加载超时。请更新 Android System WebView 或系统浏览器后重试。");
+        }, 60000L);
+    }
+
+    private void theme(boolean dark) {
+        int color = dark ? 0xff151a26 : 0xffffffff;
+        container.setBackgroundColor(color);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            WindowInsetsController ctl = getWindow().getInsetsController();
+            if (ctl != null) ctl.setSystemBarsAppearance(dark ? 0 : flags, flags);
+        } else {
+            getWindow().setStatusBarColor(color);
+            getWindow().setNavigationBarColor(color);
+            getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+    }
+
+    private void goBack() {
+        if (web == null || !ready) { moveTaskToBack(true); return; }
+        web.evaluateJavascript("!!(window.yunjianBack && window.yunjianBack())", used -> {
+            if (!"true".equals(used) && !gone()) moveTaskToBack(true);
+        });
+    }
+    @Override public void onBackPressed() { goBack(); }
+    @Override protected void onPause() {
+        if (web != null) { web.evaluateJavascript("window.dispatchEvent(new Event('yj-pause'))", null); web.onPause(); }
+        super.onPause();
+    }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onDestroy() {
+        if (web != null) {
+            web.removeJavascriptInterface("Yunjian");
+            container.removeView(web);
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+
+    private void deliver(int id, JSONObject result, Throwable err) {
+        int status = err instanceof Problem ? ((Problem)err).status : 500;
+        JSONObject envelope = err == null ? json("result", result) : json("status", status, "error", safeError(err));
+        String quoted = JSONObject.quote(envelope.toString()).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+        runOnUiThread(() -> {
+            if (!gone() && web != null)
+                web.evaluateJavascript("window.yunjianReply && window.yunjianReply(" + id + "," + quoted + ")", null);
+        });
+    }
+
+    private final class Bridge {
+        @JavascriptInterface public void appearance(boolean dark) {
+            runOnUiThread(() -> { if (!gone()) { ready = true; theme(dark); } });
+        }
+
+        @JavascriptInterface public void call(int id, String route, String arguments) {
+            requests.execute(() -> {
+                try {
+                    require(arguments != null && arguments.length() < 13 * 1024 * 1024, 413, "请求过大，请另存到本机");
+                    JSONObject req = new JSONObject(arguments);
+                    JSONObject q = req.getJSONObject("params"), body = req.getJSONObject("body");
+                    switch (route) {
+                        case "account":
+                            runOnUiThread(() -> { if (!gone()) account(id); });
+                            return;
+                        case "disconnect":
+                            workbench.signOut();
+                            deliver(id, json("ok", true), null);
+                            return;
+                        case "export": case "importFile":
+                            Transfer transfer = new Transfer(id, route.equals("importFile"), q, body);
+                            runOnUiThread(() -> choose(transfer));
+                            return;
+                        default: deliver(id, workbench.request(route, q, body), null);
+                    }
+                } catch (Exception | LinkageError e) { deliver(id, null, e); }
+            });
+        }
+    }
+
+    private void account(int id) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint("github_pat_…");
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setPadding(dp(21), dp(6), dp(21), dp(4));
+        frame.addView(field);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("在此设备连接 GitHub")
+            .setMessage("在 GitHub 创建细粒度个人访问令牌，只勾选要用的仓库。拉取需要 Contents 读取权限，推送需要读写权限。凭据由本机 Android Keystore 加密保护。")
+            .setView(frame).setNegativeButton("取消", (d, w) -> deliver(id, json("cancelled", true), null))
+            .setNeutralButton("创建令牌", null).setPositiveButton("验证并连接", null)
+            .setOnCancelListener(d -> deliver(id, json("cancelled", true), null)).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> AssetClient.external(this, Hub.TOKEN_PAGE));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String value = field.getText().toString().trim();
+                if (value.isEmpty()) { field.setError("请粘贴令牌"); return; }
+                field.getText().clear();
+                dialog.dismiss();
+                requests.execute(() -> {
+                    try { workbench.connect(value); deliver(id, json("ok", true), null); }
+                    catch (Exception | LinkageError e) { deliver(id, null, e); }
+                });
+            });
+        });
+        dialog.show();
+    }
+
+    private static final class Transfer {
+        final int id;
+        final boolean importing;
+        final String repo, name;
+        final Path original;
+        final String draft;
+        Transfer(int id, boolean importing, JSONObject args, JSONObject body) throws Exception {
+            this.id = id;
+            this.importing = importing;
+            repo = args.optString("repo");
+            draft = body.has("text") ? body.getString("text") : null;
+            String path = args.optString("path");
+            name = path.substring(path.lastIndexOf('/') + 1);
+            if (importing || draft == null) {
+                LocalFiles local = workbench.files(repo);
+                original = importing ? null : local.existing(path);
+            } else {
+                require(LocalFiles.permitted(name), 400, "文件名无效");
+                original = null;
+            }
+        }
+    }
+
+    private void choose(Transfer t) {
+        if (gone()) return;
+        if (pending != null) { deliver(t.id, null, new Problem(409, "请先结束上次文件操作")); return; }
+        pending = t;
+        Intent i = new Intent(t.importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(t.importing ? "*/*" : AssetClient.mime(t.name));
+        if (!t.importing) i.putExtra(Intent.EXTRA_TITLE, t.name);
+        try { startActivityForResult(i, t.importing ? IMPORT : EXPORT); }
+        catch (RuntimeException e) { pending = null; deliver(t.id, null, new Problem(500, "未找到系统文件管理器")); }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (pending == null || (request != EXPORT && request != IMPORT)) return;
+        Transfer t = pending;
+        pending = null;
+        Uri uri = data == null ? null : data.getData();
+        if (result != RESULT_OK || uri == null || !"content".equals(uri.getScheme())) {
+            deliver(t.id, json("cancelled", true), null);
+            return;
+        }
+        requests.execute(() -> {
+            try {
+                ContentResolver cr = getContentResolver();
+                if (t.importing) {
+                    String name;
+                    try (Cursor cursor = cr.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        require(cursor != null && cursor.moveToFirst(), 400, "无法读取文件名");
+                        name = cursor.getString(0);
+                    }
+                    try (InputStream in = cr.openInputStream(uri)) {
+                        require(in != null, 400, "无法读取文件");
+                        deliver(t.id, workbench.importFile(t.repo, name, in), null);
+                    }
+                } else {
+                    try (OutputStream out = cr.openOutputStream(uri, "wt")) {
+                        require(out != null, 400, "无法写入文件");
+                        if (t.draft != null) out.write(t.draft.getBytes(UTF8));
+                        else Files.copy(t.original, out);
+                    }
+                    deliver(t.id, json("ok", true), null);
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "已导出 " + t.name, Toast.LENGTH_SHORT).show());
+                }
+            } catch (Exception e) { deliver(t.id, null, e); }
+        });
+    }
+}

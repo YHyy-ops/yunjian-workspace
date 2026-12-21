@@ -1,0 +1,153 @@
+"""Exercise the bundled frontend against the real Java workspace using private, synthetic data."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from playwright.sync_api import sync_playwright, expect
+from reportlab.pdfgen import canvas
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+out = root / 'build' / 'screens'
+out.mkdir(parents=True, exist_ok=True)
+pdf = root / 'build/test-document.pdf'
+doc = canvas.Canvas(str(pdf))
+for i in [1, 2]:
+    doc.bookmarkPage('section'+str(i))
+    doc.addOutlineEntry('Section '+str(i),'section'+str(i))
+    doc.drawString(72,740,'Yunjian offline reading, section '+str(i))
+    doc.showPage()
+doc.save()
+process = subprocess.Popen([sys.executable, 'tools/build.py', '--serve'], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, text=True, encoding='utf-8')
+host = 'https://appassets.androidplatform.net'
+dist = (root / 'dist').resolve()
+errors = []
+
+
+def api(route, payload):
+    obj = dict(route=route, **json.loads(payload))
+    process.stdin.write(json.dumps(obj) + '\n')
+    process.stdin.flush()
+    reply = process.stdout.readline()
+    assert reply
+    return reply
+
+
+def assets(route):
+    url = route.request.url
+    if not url.startswith(host + '/'):
+        return route.abort()
+    if url.startswith(host+'/api/pdfFile?'):
+        return route.fulfill(path=pdf,content_type='application/pdf')
+    path = (dist / url[len(host)+1:].split('?')[0]).resolve()
+    if dist not in path.parents or not path.is_file():
+        return route.fulfill(status=404)
+    route.fulfill(path=path)
+
+
+def exercise(browser):
+    page = browser.new_page(viewport={'width':1280,'height':800}, has_touch=True, device_scale_factor=1,
+                            locale='zh-CN', is_mobile=True)
+    page.set_default_timeout(12000)
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: print(m.text[:200],flush=True) if m.type == 'error' else None)
+    page.route('**/*', assets)
+    page.expose_function('testBridge', api)
+    page.add_init_script("""window.Yunjian={
+        appearance(){},call(id,route,body){window.testBridge(route,body).then(data=>window.yunjianReply(id,data))}
+    }""")
+    btn = lambda t: page.get_by_role('button',name=t,exact=True)
+    shot = lambda name: page.screenshot(path=out/(name+'.png'),animations='disabled')
+    def back(): page.evaluate('window.yunjianBack()')
+    try:
+        page.goto(host+'/index.html')
+        btn('打开 随手记').wait_for(timeout=30000)
+        page.evaluate('document.fonts.ready')
+        shot('home')
+        btn('版本与更新').tap()
+        btn('检查更新').tap()
+        expect(page.get_by_text('发现新版本 1.1.0')).to_be_visible()
+        expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
+            'https://github.com/YHyy-ops/yunjian-workspace/releases/download/v1.1.0/Yunjian-Workspace-1.1.0.apk')
+        back()
+        btn('打开 随手记').tap()
+        page.locator('button[title="sample.pdf"]').first.tap(timeout=4500)
+        btn('下一页').tap()
+        btn('提取本页文字').tap()
+        expect(page.locator('.extract')).to_contain_text('section 2',timeout=10000)
+        btn('关闭文字面板').tap()
+        page.locator('button[title="README.md"]').first.tap()
+        btn('分栏').tap()
+        editor = page.locator('.cm-content')
+        expect(editor).to_be_visible()
+        editor.focus()
+        page.keyboard.press('Control+End')
+        page.keyboard.insert_text('\n## 平板上的第一份笔记\n\n离线写作和版本管理。\n')
+        expect(page.locator('.current-doc .dot-mark')).to_be_visible()
+        btn('保存').tap()
+        expect(page.locator('.current-doc .dot-mark')).to_have_count(0)
+        page.evaluate('document.fonts.ready')
+        shot('editor')
+        btn('更多操作').tap()
+        btn('保存历史').tap()
+        expect(page.locator('.history-list button')).to_have_count(1)
+        back()
+        btn('Git 同步').tap()
+        btn('查看改动 README.md').tap()
+        expect(page.locator('.gs-in').first).to_be_visible()
+        back()
+        page.locator('#gs-message').fill('在平板上写下第一份笔记')
+        shot('git')
+        btn('提交所选文件').tap()
+        expect(page.locator('.gs-entry').first).to_contain_text('在平板上写下第一份笔记',timeout=20000)
+        expect(btn('查看改动 README.md')).to_have_count(0)
+        expect(btn('查看改动 sample.pdf')).to_be_visible()
+        btn('关闭 Git 同步').tap()
+        btn('新建文件').first.tap()
+        page.get_by_placeholder('例如 README.md 或 main.py').fill('main.py')
+        btn('创建文件').tap()
+        expect(page.locator('.current-doc')).to_contain_text('main.py')
+        editor.focus()
+        page.keyboard.insert_text('print("Hello, 云笺")')
+        expect(page.locator('.current-doc .dot-mark')).to_be_visible()
+        btn('返回我的仓库').first.tap()
+        btn('暂存草稿').tap()
+        btn('打开 随手记').wait_for()
+        page.reload()
+        btn('打开 随手记').tap()
+        expect(editor).to_contain_text('Hello, 云笺')
+        btn('保存').tap()
+        expect(page.locator('.current-doc .dot-mark')).to_have_count(0)
+        back()
+        btn('添加仓库').tap()
+        btn('本地新建').tap()
+        page.get_by_placeholder('例如  读书笔记').fill('读书笔记')
+        btn('创建并打开').tap()
+        expect(page.locator('.current-doc')).to_contain_text('README.md')
+        back()
+        btn('打开 读书笔记').wait_for()
+        btn('深色模式').tap()
+        shot('dark')
+        for width,height in [(800,1280),(640,760),(412,866),(360,716),(1280,800)]:
+            page.set_viewport_size({'width':width,'height':height})
+            assert page.locator('.home').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            if width==800: shot('portrait')
+        assert not errors, errors
+        print('PASS: update, PDF, offline edit, history, diff, selective commit, draft recovery, new project, 5 viewport sizes')
+    except Exception:
+        shot('failure')
+        print(page.locator('body').inner_text()[:700],errors,flush=True)
+        raise
+
+
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=shutil.which('chromium'),headless=True)
+        exercise(browser)
+        browser.close()
+finally:
+    process.stdin.close()
+    process.wait(timeout=25)

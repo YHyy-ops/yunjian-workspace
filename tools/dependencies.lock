@@ -1,0 +1,7 @@
+# SHA-256  Maven Central artifact path
+61ce363b10f81e97ca2954368a0f6ddb99d6208a0cf0bae622601bf802f4dd67 org/eclipse/jgit/org.eclipse.jgit/5.13.5.202508271544-r/org.eclipse.jgit-5.13.5.202508271544-r.jar
+d65226949713c4c61a784f41c51167e7b0316f93764398ebba9e4336b3d954c2 com/googlecode/javaewah/JavaEWAH/1.2.3/JavaEWAH-1.2.3.jar
+4148332728490cef12b29dac4c385f46982f04285132c6fa51ad7267d7dc7a8b commons-codec/commons-codec/1.17.2/commons-codec-1.17.2.jar
+d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0 org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
+c214958b07816cb4412b30c7bdbd4308ffdc6ba2a83767b8f3a9229cbd9274d6 org/slf4j/slf4j-nop/1.7.36/slf4j-nop-1.7.36.jar
+3ea61b2a06e31edf1c91134fe9106b0ebb16628be169f3db75bc7a2b06b45796 org/json/json/20250517/json-20250517.jar

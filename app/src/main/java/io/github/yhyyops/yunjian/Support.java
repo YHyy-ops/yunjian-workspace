@@ -1,0 +1,101 @@
+package io.github.yhyyops.yunjian;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.Locale;
+import org.json.*;
+
+final class Support {
+    static final Charset UTF8 = StandardCharsets.UTF_8;
+    static final class Problem extends RuntimeException {
+        final int status;
+        Problem(int s, String message) { super(message); status = s; }
+    }
+
+    static void require(boolean condition, int code, String error) {
+        if (!condition) throw new Problem(code, error);
+    }
+
+    static JSONObject json(Object... pairs) {
+        JSONObject obj = new JSONObject();
+        try {
+            for (int i = 0; i < pairs.length; i += 2)
+                obj.put((String)pairs[i], pairs[i + 1] == null ? JSONObject.NULL : pairs[i + 1]);
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+        return obj;
+    }
+
+    static byte[] bytes(InputStream stream, int limit) throws IOException {
+        try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] b = new byte[32768];
+            int n;
+            while ((n = in.read(b)) != -1) {
+                require(out.size() + n <= limit, 413, "文件超出大小限制");
+                out.write(b, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    static String string(byte[] data) {
+        try { return UTF8.newDecoder().decode(ByteBuffer.wrap(data)).toString(); }
+        catch (CharacterCodingException ex) { throw new Problem(415, "文件编码不是 UTF-8，请先导出查看"); }
+    }
+
+    static String hex(byte[] hash) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : hash) out.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return out.toString();
+    }
+
+    static String sha(byte[] data) {
+        try { return hex(MessageDigest.getInstance("SHA-256").digest(data)); }
+        catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    static String id(String s) { return sha(s.toLowerCase(Locale.ROOT).getBytes(UTF8)).substring(0, 24); }
+
+    static void write(Path dst, byte[] data) throws IOException {
+        Files.createDirectories(dst.getParent());
+        Path tmp = Files.createTempFile(dst.getParent(), ".yj-", ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp.toFile())) {
+                out.write(data);
+                out.getFD().sync();
+            }
+            if (Files.isExecutable(dst)) require(tmp.toFile().setExecutable(true, true), 500, "无法保留原文件权限");
+            Files.move(tmp, dst, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(tmp); }
+    }
+
+    static void cleanTemp(File file) {
+        if (!Files.isSymbolicLink(file.toPath()) && file.isDirectory()) {
+            File[] list = file.listFiles();
+            if (list != null) for (File child : list) cleanTemp(child);
+        }
+        file.delete();
+    }
+
+    static String safeError(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof Problem) return t.getMessage();
+            if (t instanceof java.net.UnknownHostException) return "无法连接 GitHub，请检查网络。已下载的仓库仍可离线编辑。";
+            if (t instanceof java.net.SocketTimeoutException) return "网络超时，请检查网络并刷新状态后再试。";
+            if (t instanceof javax.net.ssl.SSLException) return "GitHub 安全连接失败，请检查系统时间、网络和证书。";
+            String msg = String.valueOf(t.getMessage()).toLowerCase(Locale.ROOT);
+            if (msg.contains("not authorized") || msg.contains("authentication") || msg.contains("not permitted")
+                    || msg.contains("403") || msg.contains("401"))
+                return "GitHub 拒绝访问，请检查账号、令牌有效期和仓库的 Contents 权限。";
+            if (msg.contains("not found") || msg.contains("404")) return "找不到仓库或分支，请检查地址和访问权限。";
+            if (msg.contains("no space left")) return "平板剩余空间不足，请清理空间后重试。";
+        }
+        if (e instanceof org.eclipse.jgit.api.errors.GitAPIException)
+            return "Git 操作未完成，请检查授权和网络，刷新状态后再试。";
+        return "操作未完成，请确认文件可用、空间充足后重试。";
+    }
+
+    private Support() {}
+}
