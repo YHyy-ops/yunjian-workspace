@@ -17,6 +17,7 @@ final class Workbench {
     private final String version;
     private final long code;
     private volatile Download job;
+    private boolean gitReady;
 
     Workbench(File base, Hub hub, String version, long code) throws Exception {
         root = base.toPath().toAbsolutePath();
@@ -28,8 +29,14 @@ final class Workbench {
         cache = root.resolve("catalog.json");
         File[] abandoned = staging.toFile().listFiles();
         if (abandoned != null) for (File child : abandoned) cleanTemp(child);
-        GitEnvironment.install(root.resolve("git-config").toFile());
         if (!Files.exists(projects.resolve(id("local:随手记")))) newLocal("随手记", true);
+    }
+
+    private synchronized void prepareGit() {
+        if (!gitReady) {
+            GitEnvironment.install(root.resolve("git-config").toFile());
+            gitReady = true;
+        }
     }
 
     synchronized void signOut() throws Exception {
@@ -144,6 +151,7 @@ final class Workbench {
                         413, "剩余空间可能不足以展开此仓库，请先清理空间");
                 dir = Files.createTempDirectory(staging, "clone-");
                 Files.createDirectories(dir.resolve("tree"));
+                prepareGit();
                 new GitOps(new LocalFiles(dir), p, hub, this).initialize();
                 write(dir.resolve("project.json"), p.toString().getBytes(UTF8));
                 Files.move(dir, projects.resolve(key), StandardCopyOption.ATOMIC_MOVE);
@@ -182,6 +190,7 @@ final class Workbench {
             case "create": case "save": return local.save(data, route.equals("create"));
             case "history": return local.history(params.getString("path"), params.optString("id"));
             case "git":
+                prepareGit();
                 GitOps git = new GitOps(local, project, hub, null);
                 if (project.optBoolean("offline") && !Files.exists(local.tree.resolve(".git/HEAD"))) git.initialize();
                 return json("state", "done", "result", git.execute(data));

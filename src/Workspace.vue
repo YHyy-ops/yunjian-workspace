@@ -1,8 +1,8 @@
 <script setup>
-import {computed,ref,shallowRef,onBeforeUnmount,onMounted,nextTick} from 'vue'
+import {computed,ref,shallowRef,onBeforeUnmount,onMounted,nextTick,defineAsyncComponent} from 'vue'
 import {ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Tablet, CloudDownload, Download, PackageOpen, FolderPlus, LogOut, ArrowUpCircle, ExternalLink, FileText, FolderGit2, GitBranch, Github, Globe2, Layers3, LoaderCircle, LockKeyhole, Moon, Plus, RefreshCw, Search, Sun, X, CircleAlert, ArrowUpRight} from 'lucide-vue-next'
 import {api,base,get,message,scope,store,size} from './api'
-import App from './App.vue'
+const App = defineAsyncComponent(()=>import('./App.vue'))
 import Scenery from './Scenery.vue'
 import RepoIcon from './RepoIcon.vue'
 const entries=shallowRef([]), loaded=ref(false), refreshing=ref(false), failure=ref(''), query=ref('')
@@ -81,7 +81,7 @@ function mountRepo(repo,change='push'){
 function visit(repo,change='push'){
   if(repo?.id===current.value?.id)return
   const go=()=>mountRepo(repo,change)
-  if(current.value && workspace.value)workspace.value.leave(go)
+  if(current.value && workspace.value?.leave)workspace.value.leave(go)
   else go()
 }
 function fromLink(){
@@ -228,7 +228,7 @@ function back(){
   const opened=[...document.querySelectorAll('dialog[open]')].at(-1)
   if(opened){opened.dispatchEvent(new Event('cancel',{cancelable:true}));return true}
   if(current.value){
-    if(!workspace.value?.back())visit(null,'replace')
+    if(!workspace.value?.back?.())visit(null,'replace')
     return true
   }
   if(query.value){query.value='';return true}
@@ -261,6 +261,7 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
+  <div class="project-opening" v-if="current && !workspace"><LoaderCircle class="spin"/>正在打开 {{current.name}}</div>
   <App v-if="current" :key="current.id" ref="workspace" :project="current" :dark="dark" @home="visit(null)" @switcher="refresh();show('switcher')" @theme="theme"/>
   <div class="home" v-else>
     <div class="home-nav"><header class="bounds">

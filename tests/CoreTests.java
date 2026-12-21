@@ -93,6 +93,10 @@ public final class CoreTests {
         reject(() -> f.save(json("path", "example.png", "text", ""), true), 415, "non-text save");
         f.importFile("程序.py", new ByteArrayInputStream("print(1)".getBytes(UTF8)));
         check("print(1)".equals(f.text("程序.py").getString("text")), "local import");
+        byte[] sample = "%PDF-1.7".getBytes(UTF8);
+        f.importFile("report.pdf", new ByteArrayInputStream(sample));
+        check(Arrays.equals(sample, Files.readAllBytes(f.existing("report.pdf"))), "streaming import");
+        reject(() -> f.importFile("report.pdf", new ByteArrayInputStream(new byte[0])), 409, "duplicate import rejected");
     }
 
     static void gitTests() throws Exception {
@@ -138,6 +142,46 @@ public final class CoreTests {
         check(!Files.exists(c.files.resolve("notes.txt")), "deleted file submitted");
     }
 
+    static void applicationTests() throws Exception {
+        Hub host = new Hub(new Hub.Session() {
+            public String secret() { return ""; }
+            public JSONObject identity() { return json("login", ""); }
+            public void connect(JSONObject user, String value) { throw new UnsupportedOperationException(); }
+            public void signOut() {}
+        });
+        reject(() -> host.origin("example/../other"), 400, "reject remote traversal");
+        reject(() -> host.origin("https://github.com/owner/repo"), 400, "no arbitrary remote URLs");
+        reject(() -> host.origin("user@host/repo"), 400, "no embedded credentials");
+        check(host.origin("sample/my.git.repo").equals("https://github.com/sample/my.git.repo.git"), "fixed remote host");
+        JSONObject stable = json("versionName", "1.2.0", "versionCode", 10200, "bytes", 10000,
+            "apk", "Yunjian-Workspace-1.2.0.apk", "sha256", sha(new byte[0]), "url", "https://example.org");
+        check(!Hub.updateInfo(stable, 10200).getBoolean("newer") && !Hub.updateInfo(stable, 10300).getBoolean("newer"),
+                "equal or older versions ignored");
+        JSONObject fresh = Hub.updateInfo(stable, 10000);
+        check(fresh.getBoolean("newer") && fresh.getString("url").equals(Hub.REPO_URL
+                + "/releases/download/v1.2.0/Yunjian-Workspace-1.2.0.apk"), "update links pinned to project");
+        reject(() -> Hub.updateInfo(stable.put("apk", "../unknown.apk"), 10000), 400, "invalid update filename");
+        reject(() -> Hub.updateInfo(stable.put("apk", "Yunjian-Workspace-1.2.0.apk").put("sha256", "bad"), 10000),
+                400, "malformed update checksum");
+        File storage = base.resolve("app").toFile();
+        Workbench desk = new Workbench(storage, host, "0.9.0", 9000);
+        JSONObject p = desk.request("newLocal", json(), json("name", "新仓库"));
+        JSONObject q = json("repo", p.getString("id"), "path", "README.md");
+        reject(() -> desk.request("newLocal", json(), json("name", "新仓库")), 409, "duplicate local name blocked");
+        reject(() -> desk.request("list", json("repo", "../"), json()), 400, "project traversal blocked");
+        JSONObject file = desk.request("text", q, json());
+        desk.request("save", q, file.put("text", "unsynced tablet changes"));
+        check(desk.request("git", q, json("action", "status")).getJSONObject("result")
+                 .getJSONArray("changes").length() == 1, "local Git initializes on demand");
+        desk.stop();
+        Workbench upgraded = new Workbench(storage, host, "1.0.0", 10000);
+        check(upgraded.request("text", q, json()).getString("text").equals("unsynced tablet changes"), "upgrade keeps unsynced edits");
+        check(upgraded.request("history", q, json()).getJSONArray("entries").length() == 1, "upgrade keeps snapshots");
+        JSONObject catalog = upgraded.request("repositories", json(), json());
+        check(catalog.getString("version").equals("1.0.0") && catalog.getJSONArray("repositories").length() == 2, "upgrade keeps projects");
+        upgraded.stop();
+    }
+
     public static void main(String[] args) throws Exception {
         Path parent = args.length > 0 ? Paths.get(args[0]) : Paths.get(System.getProperty("java.io.tmpdir"));
         base = Files.createTempDirectory(parent, "yj-test-");
@@ -145,6 +189,7 @@ public final class CoreTests {
             GitEnvironment.install(base.resolve("config").toFile());
             localTests();
             gitTests();
+            applicationTests();
             System.out.println("All checks passed: " + count);
         } finally { cleanTemp(base.toFile()); }
     }

@@ -65,14 +65,38 @@ public final class MainActivity extends Activity {
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
     private boolean gone() { return isDestroyed() || isFinishing(); }
-    private void failed(String message) {
+    boolean isReady() { return ready; }
+
+    private void trace(String message) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            android.util.Log.d("Yunjian", message);
+    }
+
+    void onLocalPage(WebView page) {
+        // A slow WebView is allowed to finish naturally. No fixed timer can replace a working page.
+        if (gone() || page != web) return;
+        trace("Local document loaded");
+        page.evaluateJavascript("typeof window.Yunjian + ':' + typeof window.yunjianReply", result -> {
+            if (page == web && !gone() && !ready && !"\"object:function\"".equals(result))
+                failed("无法启动本地编辑器，请更新系统 WebView 或系统浏览器后重试。");
+        });
+    }
+
+    void failed(String message) {
         if (gone()) return;
+        trace(message);
         TextView text = new TextView(this);
         text.setText("云笺 Workspace\n\n" + message + "\n\n轻点重试");
         text.setGravity(Gravity.CENTER);
         text.setPadding(dp(20), 0, dp(20), 0);
         text.setOnClickListener(v -> recreate());
         container.removeAllViews();
+        if (web != null) {
+            WebView old = web;
+            web = null;
+            ready = false;
+            old.destroy();
+        }
         container.addView(text);
     }
 
@@ -93,19 +117,23 @@ public final class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setGeolocationEnabled(false);
-        s.setBlockNetworkLoads(true);
+        // AssetClient rejects all non-bundled requests before any network fallback.
+        // WebView's global blockNetworkLoads can also reject our virtual HTTPS origin.
         s.setTextZoom(100);
         web.setWebViewClient(new AssetClient(this, workbench));
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage msg) {
+                if (msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                    trace("Local script error on line " + msg.lineNumber());
+                return true;
+            }
+        });
         web.addJavascriptInterface(new Bridge(), "Yunjian");
         web.setBackgroundColor(0xfff6f8fc);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         container.removeAllViews();
         container.addView(web);
         web.loadUrl(AssetClient.ROOT + "index.html");
-        web.postDelayed(() -> {
-            if (!ready && !gone()) failed("页面加载超时。请更新 Android System WebView 或系统浏览器后重试。");
-        }, 60000L);
     }
 
     private void theme(boolean dark) {
@@ -158,7 +186,7 @@ public final class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void appearance(boolean dark) {
-            runOnUiThread(() -> { if (!gone()) { ready = true; theme(dark); } });
+            runOnUiThread(() -> { if (!gone()) { ready = true; trace("UI ready"); theme(dark); } });
         }
 
         @JavascriptInterface public void call(int id, String route, String arguments) {

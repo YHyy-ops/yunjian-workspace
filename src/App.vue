@@ -510,13 +510,15 @@ watch(term,value=>{
   },130)
 })
 function results(i,n){if(mode.value!=='edit'){findNum.value=i;findTotal.value=n}}
-async function importFile(){
+function importFile(){
   more.value=false
-  if (dirty.value && !await save()) return
+  guard(chooseFile)
+}
+async function chooseFile(){
   try {
     const result=await api('importFile')
     if (result.cancelled) return
-    files.value=[...files.value,result]
+    files.value=[...files.value.filter(f=>f.path!==result.path),result]
     gitHint.value=true
     await openDoc({path:result.path})
     alertUser('已导入 '+base(result.path))

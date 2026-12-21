@@ -13,14 +13,14 @@ import java.util.*;
 final class AssetClient extends WebViewClient {
     static final String HOST = "appassets.androidplatform.net";
     static final String ROOT = "https://" + HOST + "/";
-    private final Context context;
+    private final MainActivity context;
     private final Workbench workbench;
     private static final String POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
         + "style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:; "
         + "font-src 'self' blob: data:; img-src 'self' data: blob:; frame-src 'none'; "
         + "base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'";
 
-    AssetClient(Context c, Workbench w) { context = c; workbench = w; }
+    AssetClient(MainActivity c, Workbench w) { context = c; workbench = w; }
 
     static String mime(String path) {
         String ext = path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
@@ -83,6 +83,22 @@ final class AssetClient extends WebViewClient {
             }
             return new WebResourceResponse(type, type.startsWith("text/") ? "UTF-8" : null, 200, "OK", headers, stream);
         } catch (Exception ex) { return denied(); }
+    }
+
+    @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
+        if (req.isForMainFrame() || (!context.isReady() && req.getUrl().getPath() != null
+                && req.getUrl().getPath().endsWith(".js"))) {
+            context.failed("无法载入本地界面，请检查 Android System WebView。错误码 " + error.getErrorCode());
+        }
+    }
+
+    @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        context.failed("系统中断了网页渲染。重新打开后，可从本机恢复已暂存的草稿。");
+        return true;
+    }
+
+    @Override public void onPageFinished(WebView view, String url) {
+        if (AssetClient.ROOT.concat("index.html").equals(url)) context.onLocalPage(view);
     }
 
     static void external(Context c, String link) {

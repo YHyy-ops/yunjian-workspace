@@ -45,7 +45,12 @@ def assets(route):
     path = (dist / url[len(host)+1:].split('?')[0]).resolve()
     if dist not in path.parents or not path.is_file():
         return route.fulfill(status=404)
-    route.fulfill(path=path)
+    headers = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
+               'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+               "style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:; "
+               "font-src 'self' blob: data:; img-src 'self' data: blob:; frame-src 'none'; "
+               "base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'"}
+    route.fulfill(path=path,headers=headers)
 
 
 def exercise(browser):

@@ -256,3 +256,5 @@
 .hub-dialog a.primary{text-decoration:none}
 @media(max-width:580px){.wordmark b{display:none}.home-tools{gap:2px}.profile-link span{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:400px){.profile-link span{display:none}.home-tools .tool-divider{display:none}}
+
+.project-opening{height:100%;display:flex;align-items:center;justify-content:center;gap:12px;background:var(--canvas);color:var(--sub)}

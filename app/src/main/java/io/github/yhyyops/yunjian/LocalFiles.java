@@ -176,9 +176,27 @@ final class LocalFiles {
         require(!name.contains("/") && !"binary".equals(kind(name)) && !name.startsWith("."), 415, "请选择文本文件、图片或 PDF");
         Path path = resolve(name);
         require(!Files.exists(path), 409, "同名文件已存在，请重命名后再导入");
-        byte[] b = bytes(source, textKind(kind(name)) ? TEXT_LIMIT : IMPORT_LIMIT);
-        if (textKind(kind(name))) decoded(b);
-        write(path, b);
+        if (textKind(kind(name))) {
+            byte[] b = bytes(source, TEXT_LIMIT);
+            decoded(b);
+            write(path, b);
+        } else {
+            // Keep large PDFs and images off the app's Java heap.
+            Path temp = Files.createTempFile(tree, ".yj-import-", ".tmp");
+            try {
+                try (FileOutputStream output = new FileOutputStream(temp.toFile())) {
+                    byte[] buffer = new byte[65536];
+                    int total = 0;
+                    for (int n; (n = source.read(buffer)) != -1;) {
+                        total += n;
+                        require(total <= IMPORT_LIMIT, 413, "图片或 PDF 超过 64 MB");
+                        output.write(buffer, 0, n);
+                    }
+                    output.getFD().sync();
+                }
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE);
+            } finally { Files.deleteIfExists(temp); }
+        }
         return meta(name, path);
     }
 }

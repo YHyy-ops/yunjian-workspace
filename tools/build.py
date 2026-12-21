@@ -54,12 +54,14 @@ def compile_java(paths, libs, dest):
         '-classpath', os.pathsep.join(map(str, libs)), '-d', dest, *paths)
 
 
-def tests(libs, tmp):
+def tests(args, libs, tmp):
     src = APP / 'java' / PACKAGE.replace('.', '/')
     java = [p for p in src.glob('*.java') if 'import android.' not in p.read_text()]
     compile_java(java + list(Path('tests').glob('*.java')), libs, tmp)
     cp = os.pathsep.join(map(str, [tmp, *libs]))
-    if args.serve:
+    if args.github:
+        run('java', '-cp', cp, PACKAGE + '.GitHubReadTest', *(['--check-update'] if args.update else []))
+    elif args.serve:
         run('java', '-cp', cp, PACKAGE + '.TestServer')
     else:
         run('java', '-ea', '-cp', cp, PACKAGE + '.CoreTests')
@@ -67,12 +69,12 @@ def tests(libs, tmp):
 
 def main(args):
     OUT.mkdir(exist_ok=True)
-    check = args.test or args.serve
+    check = args.test or args.serve or args.github
     libs = list(dependencies(check))
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         tmp = Path(temp)
         if check:
-            return tests(libs, tmp)
+            return tests(args, libs, tmp)
         sdk = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '')
         tools = sdk / 'build-tools/35.0.0'
         platform = sdk / 'platforms/android-35/android.jar'
@@ -144,6 +146,8 @@ if __name__ == '__main__':
     group.add_argument('--release', action='store_true')
     group.add_argument('--test', action='store_true')
     group.add_argument('--serve', action='store_true')
+    group.add_argument('--github', action='store_true')
+    parser.add_argument('--update', action='store_true', help='Check the published update manifest with --github')
     parser.add_argument('--skip-web', action='store_true')
     args = parser.parse_args()
     main(args)
