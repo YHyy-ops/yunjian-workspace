@@ -29,8 +29,14 @@ final class GitOps {
     private final Host host;
     private final String branch, remote, fullName, ref, tracking;
     private final ProgressMonitor progress;
+    private final TransferControl transfer;
 
     GitOps(LocalFiles files, JSONObject project, Host host, ProgressMonitor progress) throws Exception {
+        this(files, project, host, progress, null);
+    }
+
+    GitOps(LocalFiles files, JSONObject project, Host host, ProgressMonitor progress, TransferControl transfer) throws Exception {
+        this.transfer = transfer;
         this.files = files;
         this.host = host;
         this.progress = progress == null ? NullProgressMonitor.INSTANCE : progress;
@@ -71,6 +77,7 @@ final class GitOps {
             identity(repo);
             if (!remote.isEmpty()) {
                 ObjectId head = fetch(git);
+                if (transfer != null) transfer.check();
                 if (head != null) {
                     progress.beginTask("正在展开文件", ProgressMonitor.UNKNOWN);
                     merge(git, null, head, false);
@@ -85,7 +92,15 @@ final class GitOps {
         String token = host.token();
         if (token != null && !token.isEmpty())
             cmd.setCredentialsProvider(new UsernamePasswordCredentialsProvider("x-access-token", token));
-        cmd.setTimeout(90);
+        if (transfer != null) {
+            transfer.check();
+            cmd.setTransportConfigCallback(transport -> {
+                transfer.check();
+                if (transport instanceof TransportHttp)
+                    ((TransportHttp)transport).setHttpConnectionFactory(transfer.gitHttp);
+            });
+        }
+        cmd.setTimeout(transfer == null ? 90 : 30);
         return cmd;
     }
 
@@ -127,6 +142,21 @@ final class GitOps {
             }
         }
         return n;
+    }
+
+    /** Read local refs only. Never fetch, initialize or push during removal. */
+    JSONObject removalStatus() throws Exception {
+        try (Git git = Git.open(files.tree.toFile())) {
+            Repository repo = git.getRepository();
+            require(ref.equals(repo.getFullBranch()), 409, "当前分支已变化");
+            ObjectId head = repo.resolve(Constants.HEAD), last = repo.resolve(tracking);
+            Status status = git.status().call();
+            Set<String> changed = new HashSet<>(status.getUncommittedChanges());
+            changed.addAll(status.getUntracked());
+            int ahead = logs(repo, head, last, new JSONArray(), 0);
+            return json("changes", changed.size(), "ignored", !status.getIgnoredNotInIndex().isEmpty(),
+                    "ahead", ahead, "unknown", !repo.getRepositoryState().equals(RepositoryState.SAFE));
+        }
     }
 
     private String version(Path path) throws Exception {
@@ -292,6 +322,7 @@ final class GitOps {
         }
         identity(repo);
         org.eclipse.jgit.api.MergeResult result = git.merge().include("origin/" + branch, source)
+                .setProgressMonitor(progress)
                 .setStrategy(MergeStrategy.RECURSIVE)
                 .setFastForward(diverged ? FastForwardMode.FF : FastForwardMode.FF_ONLY).call();
         require(result.getMergeStatus().isSuccessful(), 409, "拉取未完成，请刷新并检查文件状态");

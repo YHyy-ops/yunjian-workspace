@@ -23,13 +23,13 @@ import org.json.*;
 
 public class MainActivity extends Activity {
     private static final ExecutorService requests = Executors.newSingleThreadExecutor();
-    private static Workbench workbench;
+    private static volatile Workbench workbench;
     private static final int EXPORT = 101, IMPORT = 102;
     private static final int NATIVE_EXPORT = -2, NATIVE_IMPORT = -3;
     private WebView web;
     private FrameLayout container;
     private Transfer pending;
-    private boolean ready;
+    private boolean ready, darkTheme, resumed;
     private BasicEditor basic;
     private StartupGuard startup;
     private Button alternate;
@@ -57,6 +57,10 @@ public class MainActivity extends Activity {
             try {
                 if (workbench == null) {
                     PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    boolean updated = AndroidUpdate.recover(getApplicationContext(), info.getLongVersionCode());
+                    if (updated) runOnUiThread(() -> {
+                        if (!gone()) Toast.makeText(this, "云笺已更新到 " + info.versionName, Toast.LENGTH_LONG).show();
+                    });
                     workbench = new Workbench(getFilesDir(), new Hub(new KeyVault(getApplicationContext())),
                             info.versionName, info.getLongVersionCode());
                 }
@@ -208,6 +212,7 @@ public class MainActivity extends Activity {
     }
 
     private void theme(boolean dark) {
+        darkTheme = dark;
         int color = dark ? 0xff151a26 : 0xffffffff;
         container.setBackgroundColor(color);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -238,10 +243,11 @@ public class MainActivity extends Activity {
     }
     @Override public void onBackPressed() { goBack(); }
     @Override protected void onPause() {
+        resumed = false;
         if (web != null) { web.evaluateJavascript("window.dispatchEvent(new Event('yj-pause'))", null); web.onPause(); }
         super.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; if (web != null) web.onResume(); }
     @Override protected void onDestroy() {
         if (web != null) {
             web.removeJavascriptInterface("Yunjian");
@@ -290,12 +296,23 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void call(int id, String route, String arguments) {
+            if ("cancelImport".equals(route)) {
+                try {
+                    require(arguments != null && arguments.length() < 2048, 400, "下载任务无效");
+                    String ticket = new JSONObject(arguments).getJSONObject("params").getString("job");
+                    deliver(id, workbench.cancelImport(ticket), null);
+                } catch (Exception e) { deliver(id, null, e); }
+                return;
+            }
             requests.execute(() -> {
                 try {
                     require(arguments != null && arguments.length() < 13 * 1024 * 1024, 413, "请求过大，请另存到本机");
                     JSONObject req = new JSONObject(arguments);
                     JSONObject q = req.getJSONObject("params"), body = req.getJSONObject("body");
                     switch (route) {
+                        case "updateNow":
+                            requestUpdate(body.getLong("versionCode"), id);
+                            return;
                         case "account":
                             runOnUiThread(() -> { if (!gone()) account(id); });
                             return;
@@ -312,6 +329,27 @@ public class MainActivity extends Activity {
                 } catch (Exception | LinkageError e) { deliver(id, null, e); }
             });
         }
+    }
+
+    static boolean downloading() { return workbench != null && workbench.downloading(); }
+
+    void requestUpdate(long code, int id) {
+        requests.execute(() -> {
+            try {
+                JSONObject release = workbench.takeUpdate(code);
+                runOnUiThread(() -> {
+                    if (gone()) return;
+                    try {
+                        require(resumed && pending == null && (id < 0 ? basic != null :
+                                hasWindowFocus() && ready && web != null && (AssetClient.ROOT + "index.html").equals(web.getUrl())),
+                                409, "请在首页重新检查更新");
+                        startActivity(new Intent(this, UpdateActivity.class).putExtra("release", release.toString())
+                                .putExtra("dark", darkTheme));
+                        deliver(id, json("started", true), null);
+                    } catch (Exception | LinkageError e) { deliver(id, null, e); }
+                });
+            } catch (Exception | LinkageError e) { deliver(id, null, e); }
+        });
     }
 
     void connectBasic(java.util.function.Consumer<String> connect) { account(-1, connect); }

@@ -4,6 +4,7 @@ import static io.github.yhyyops.yunjian.Support.*;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.eclipse.jgit.api.Git;
 import org.json.*;
 
@@ -206,7 +207,7 @@ public final class CoreTests {
             }
             @Override public String token() { return ""; }
             @Override public JSONObject author() { return HOST.author(); }
-            @Override JSONObject inspect(String full) {
+            @Override JSONObject inspect(String full, TransferControl transfer) {
                 return json("fullName", full, "name", "notes", "branch", "main", "size", 4096);
             }
         };
@@ -225,7 +226,96 @@ public final class CoreTests {
             JSONObject status = app.request("git", json("repo", id), json("action", "status")).getJSONObject("result");
             check(status.getJSONArray("changes").length() == 0 && status.getString("head").equals(writer.call("status").getString("head")),
                     "large clone publishes a clean Git worktree");
+            JSONObject q = json("repo", id);
+            check(app.request("cancelImport", json("job", job.getString("job")), json()).getString("state").equals("ready"),
+                    "late cancellation preserves published copy");
+            JSONObject preview = app.request("reviewRemoval", q, json());
+            check(!preview.getBoolean("risk"), "no unsynced changes at clone");
+            check(preview.getLong("bytes") > bytes.length, "removal preview includes worktree and Git storage");
+            JSONObject old = removal(preview);
+            app.request("create", q, json("path", "work.md", "text", "unsynced"));
+            reject(() -> app.request("removeLocal", q, old), 409, "edit invalidates removal consent");
+            preview = app.request("reviewRemoval", q, json());
+            check(preview.getBoolean("risk") && preview.getInt("changes") == 1, "untracked changes reported offline");
+            JSONObject unconfirmed = removal(preview).put("discard", false);
+            reject(() -> app.request("removeLocal", q, unconfirmed), 400, "unconfirmed loss of unsaved work blocked");
+            JSONObject now = app.request("git", q, json("action", "status")).getJSONObject("result");
+            app.request("git", q, json("action", "commit", "branch", "main", "head", now.getString("head"),
+                    "files", now.getJSONArray("changes"), "message", "local only"));
+            preview = app.request("reviewRemoval", q, json());
+            check(preview.getInt("ahead") == 1 && preview.getInt("changes") == 0, "local-only commit reported without fetch");
+            Path keep = app.root.resolve("keep-me.txt");
+            write(keep, "device".getBytes(UTF8));
+            Files.createSymbolicLink(app.files(id).tree.resolve("outside"), keep);
+            check(app.request("removeLocal", q, removal(preview)).getBoolean("clean")
+                    && !Files.exists(app.projects.resolve(id)) && Files.isRegularFile(keep)
+                    && Files.isDirectory(app.projects.resolve(id("local:随手记"))), "remove entire tree without following symlinks");
+            reject(() -> app.request("list", q, json()), 404, "removed project unavailable");
+            JSONObject retry = awaitImport(app, app.request("import", json(), json("fullName", DEST)));
+            check(retry.optString("state").equals("ready") && !Files.exists(app.files(id).tree.resolve("work.md"))
+                    && Files.exists(app.files(id).tree.resolve(path)), "same repository can be cloned again, remote unchanged");
         } finally { app.stop(); }
+    }
+
+    static JSONObject removal(JSONObject review) throws Exception {
+        return json("token", review.getString("token"), "fullName", review.getString("fullName"),
+                "confirmed", true, "discard", true);
+    }
+
+    static JSONObject awaitImport(Workbench desk, JSONObject job) throws Exception {
+        long started = System.nanoTime();
+        while (job.getString("state").matches("pending|cancelling")) {
+            if (System.nanoTime() - started > 180_000_000_000L) throw new AssertionError("import timeout");
+            Thread.sleep(20);
+            job = desk.request("import", json("job", job.getString("job")), json());
+        }
+        return job;
+    }
+
+    static void cancellationTests() throws Exception {
+        // Stop at metadata lookup, after creating .git, and just before checkout of the packed PDF.
+        for (int stage = 0; stage <= 2; stage++) {
+            int at = stage;
+            CountDownLatch reached = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            Hub isolated = new Hub(null) {
+                int calls;
+                private void pause(int n) {
+                    if (n != at) return;
+                    reached.countDown();
+                    try { release.await(60, TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                }
+                @Override public String origin(String full) { return HOST.origin(full); }
+                @Override public String token() { return ""; }
+                @Override public JSONObject author() { pause(++calls); return HOST.author(); }
+                @Override JSONObject inspect(String full, TransferControl transfer) {
+                    pause(0);
+                    return json("fullName", full, "name", "notes", "branch", "main", "size", 4096);
+                }
+            };
+            Workbench app = new Workbench(base.resolve("cancel" + stage).toFile(), isolated, "test", 1);
+            try {
+                JSONObject job = app.request("import", json(), json("fullName", DEST));
+                JSONObject key = json("job", job.getString("job"));
+                check(reached.await(120, TimeUnit.SECONDS) && app.downloading(), "clone reached stage " + at);
+                if (at > 0) check(app.staging.toFile().list().length == 1, "partial files exist before cancellation " + at);
+                if (at == 2) check(app.request("import", key, json()).optString("stage").contains("展开"),
+                        "cancellation available in checkout");
+                reject(() -> app.request("cancelImport", json("job", "not-this-job"), json()), 404, "ignore stale ticket");
+                reject(() -> app.request("import", json(), json("fullName", DEST)), 409, "no overlapping jobs");
+                JSONObject cancel = app.request("cancelImport", key, json());
+                check(cancel.getString("state").matches("cancelling|cancelled"), "cancellation accepted " + at);
+                release.countDown();
+                JSONObject result = awaitImport(app, cancel);
+                check("cancelled".equals(result.getString("state")) && !app.downloading()
+                        && app.staging.toFile().list().length == 0 && !Files.exists(app.projects.resolve(job.getString("id")))
+                        && app.files(id("local:随手记")).text("README.md").getString("text").equals(Workbench.GUIDE),
+                        "terminal cancellation only after complete isolated cleanup " + at);
+                check(app.request("cancelImport", key, json()).optString("state").equals("cancelled"),
+                        "repeat cancellation idempotent " + at);
+            } finally { release.countDown(); app.stop(); }
+        }
     }
 
     static void errorTests() {
@@ -238,6 +328,75 @@ public final class CoreTests {
                 "real disk exhaustion retains a distinct warning");
         check(safeError(new FileSystemException("test", null, "File name too long")).contains("路径"),
                 "overlong path recognized separately");
+    }
+
+    static void updateDownloadTests() throws Exception {
+        File cache = base.resolve("download-cache").toFile();
+        byte[] bytes = new byte[258000];
+        new Random(325).nextBytes(bytes);
+        JSONObject stable = json("versionName", "1.2.0", "versionCode", 10200, "bytes", bytes.length,
+                "apk", "Yunjian-Workspace-1.2.0.apk", "sha256", sha(bytes), "repositoryDownload", true);
+        JSONObject info = Hub.updateInfo(stable, 10004);
+        String raw = "https://raw.githubusercontent.com/" + Hub.APP_REPO + "/refs/heads/main/downloads/" + info.getString("apk");
+        check(ReleaseDownload.allowed(new java.net.URL(raw), info), "project raw HTTPS redirect accepted");
+        for (String bad : new String[]{raw.replace("https:", "http:"), raw.replace(Hub.APP_REPO, "other/app"),
+                raw.replace(".com/", ".com.example.net/"), raw.replace("https://", "https://user@"),
+                raw.replace(".com/", ".com:8080/"), raw + "#fragment", raw.replace("main/downloads", "evil/downloads"),
+                "https://github.com/other/project/downloads/" + info.getString("apk"),
+                "https://objects.githubusercontent.com/file"}) {
+            check(!ReleaseDownload.allowed(new java.net.URL(bad), info), "untrusted or mismatched update URL rejected");
+        }
+        JSONObject release = Hub.updateInfo(stable.put("repositoryDownload", false), 10004);
+        check(ReleaseDownload.allowed(new java.net.URL("https://release-assets.githubusercontent.com/github-production-release-asset/1"), release)
+                && !ReleaseDownload.allowed(new java.net.URL(raw), release), "release asset and raw hosts kept separate");
+        TransferControl transfer = new TransferControl();
+        reject(() -> ReleaseDownload.fetch(info, 10200, cache, transfer, null), 409, "already installed version cannot download");
+        long[] received = {0};
+        File apk = ReleaseDownload.save(new ByteArrayInputStream(bytes), info, cache, transfer, (count, total) -> {
+            if (count <= received[0] || total != bytes.length || count > total) throw new AssertionError("bad progress");
+            received[0] = count;
+        });
+        check(received[0] == bytes.length && Arrays.equals(bytes, Files.readAllBytes(apk.toPath())), "streamed progress and verified bytes");
+        Files.delete(apk.toPath());
+        reject(() -> ReleaseDownload.save(new ByteArrayInputStream(Arrays.copyOf(bytes, bytes.length - 1)), info, cache, transfer, null),
+                409, "truncated APK rejected");
+        reject(() -> ReleaseDownload.save(new ByteArrayInputStream(Arrays.copyOf(bytes, bytes.length + 1)), info, cache, transfer, null),
+                409, "oversize APK rejected during stream");
+        byte[] changed = bytes.clone();
+        changed[5] ^= 1;
+        reject(() -> ReleaseDownload.save(new ByteArrayInputStream(changed), info, cache, transfer, null),
+                409, "tampered APK rejected before installer");
+        reject(() -> ReleaseDownload.copyVerified(new ByteArrayInputStream(changed), new ByteArrayOutputStream(), info, transfer, null),
+                409, "changed cache rejected at installer boundary");
+        try {
+            ReleaseDownload.save(new ByteArrayInputStream(bytes), info, cache, transfer, (count, length) -> transfer.cancel());
+            throw new AssertionError("did not cancel");
+        } catch (CancellationException expected) {
+            check(transfer.cancelled() && cache.list().length == 0, "cancel and failed transfers leave no partial APK");
+        }
+        TransferControl broken = new TransferControl();
+        try {
+            ReleaseDownload.save(new InputStream() {
+                public int read() throws IOException { throw new IOException("simulated interrupted network"); }
+            }, info, cache, broken, null);
+            throw new AssertionError("expected interrupted stream");
+        } catch (IOException expected) {
+            check(cache.list().length == 0, "connection failure leaves no partial APK");
+        }
+        Hub fake = new Hub(null) {
+            @Override JSONObject update(long code) throws Exception { return Hub.updateInfo(stable, code); }
+        };
+        Workbench desk = new Workbench(base.resolve("updates").toFile(), fake, "1.0.4", 10004);
+        try {
+            reject(() -> desk.takeUpdate(10200), 409, "no install without checking");
+            JSONObject displayed = desk.request("update", json(), json());
+            displayed.put("url", "https://example.com/fake").put("sha256", "changed");
+            reject(() -> desk.takeUpdate(10201), 409, "unknown version cannot be selected");
+            JSONObject selected = desk.takeUpdate(10200);
+            check(selected.getString("url").equals(release.getString("url")) && selected.getString("sha256").equals(sha(bytes)),
+                    "only native release metadata selects update");
+            reject(() -> desk.takeUpdate(10200), 409, "checked update consumed once");
+        } finally { desk.stop(); }
     }
 
     static void applicationTests() throws Exception {
@@ -285,7 +444,30 @@ public final class CoreTests {
         check(upgraded.request("history", q, json()).getJSONArray("entries").length() == 1, "upgrade keeps snapshots");
         JSONObject catalog = upgraded.request("repositories", json(), json());
         check(catalog.getString("version").equals("1.0.0") && catalog.getJSONArray("repositories").length() == 2, "upgrade keeps projects");
+        JSONObject welcome = json("repo", id("local:随手记"));
+        JSONObject localReview = upgraded.request("reviewRemoval", welcome, json());
+        check(localReview.getBoolean("risk") && localReview.getBoolean("offline"), "only local copy warned");
+        reject(() -> upgraded.request("removeLocal", q, removal(localReview)), 409, "confirmation bound to one repository");
+        reject(() -> upgraded.request("removeLocal", welcome, removal(localReview).put("confirmed", false)), 400,
+                "delete requires confirmation");
+        reject(() -> upgraded.request("removeLocal", welcome, removal(localReview).put("fullName", "other")), 400,
+                "wrong repository name rejected");
+        reject(() -> upgraded.request("clearReceipt", json(), json("receipt", "../projects")), 400, "receipt path guard");
+        upgraded.request("removeLocal", welcome, removal(localReview));
+        Path receipt = upgraded.removed.toFile().listFiles()[0].toPath();
+        write(receipt.resolve("incomplete/objects/partial"), new byte[20]);
+        write(upgraded.staging.resolve("abandoned/pack"), new byte[1000]);
         upgraded.stop();
+        Workbench restarted = new Workbench(storage, host, "1.0.1", 10001);
+        JSONObject after = restarted.request("repositories", json(), json());
+        check(after.getJSONArray("repositories").length() == 1 && !Files.exists(restarted.projects.resolve(welcome.getString("repo")))
+                && restarted.request("text", q, json()).getString("text").contains("unsynced"),
+                "deleted welcome project stays gone across restart, other edits preserved");
+        check(after.getJSONArray("removed").length() == 1 && receipt.toFile().list().length == 0
+                && restarted.staging.toFile().list().length == 0, "startup resumes interrupted clone and delete cleanup");
+        restarted.request("clearReceipt", json(), after.getJSONArray("removed").getJSONObject(0));
+        check(restarted.removed.toFile().list().length == 0, "clear receipt only after WebView reconciliation");
+        restarted.stop();
     }
 
     public static void main(String[] args) throws Exception {
@@ -297,6 +479,8 @@ public final class CoreTests {
             startupTests();
             localTests();
             gitTests();
+            cancellationTests();
+            updateDownloadTests();
             applicationTests();
             System.out.println("All checks passed: " + count);
         } finally { cleanTemp(base.toFile()); }

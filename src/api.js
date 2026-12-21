@@ -37,6 +37,24 @@ export function store(key, value) {
 export function get(key, alt = null) {
   try {return JSON.parse(localStorage.getItem('yj:' + key)) ?? alt} catch {return alt}
 }
+export function draftCount(id) {
+  try {
+    return Object.keys(localStorage).filter(k=>k.startsWith('draft:'+id+':')).length
+  } catch { return -1 }
+}
+// Native deletion leaves a receipt until this WebView has erased only this project's state.
+export function clearProject(id) {
+  if(!/^[0-9a-f]{24}$/.test(id))return false
+  try {
+    for(const key of Object.keys(localStorage)){
+      if(key.startsWith('yj:repo.'+id+'.')||key.startsWith('draft:'+id+':')||key==='git:message:'+id)
+        localStorage.removeItem(key)
+    }
+    if(get('recent-project')===id)localStorage.removeItem('yj:recent-project')
+    if(get('import')?.id===id)localStorage.removeItem('yj:import')
+    return true
+  } catch { return false }
+}
 export function message(error) {
   return error instanceof TypeError ? '连接中断，请检查网络后重试' : error.message
 }

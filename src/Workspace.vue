@@ -1,7 +1,7 @@
 <script setup>
 import {computed,ref,shallowRef,onBeforeUnmount,onMounted,nextTick,defineAsyncComponent} from 'vue'
-import {ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Tablet, CloudDownload, Download, PackageOpen, FolderPlus, LogOut, ArrowUpCircle, ExternalLink, FileText, FolderGit2, GitBranch, Github, Globe2, Layers3, LoaderCircle, LockKeyhole, Moon, Plus, RefreshCw, Search, Sun, X, CircleAlert, ArrowUpRight} from 'lucide-vue-next'
-import {api,base,get,message,scope,store,size} from './api'
+import {ArrowRight, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Tablet, CloudDownload, Download, PackageOpen, FolderPlus, LogOut, ArrowUpCircle, ExternalLink, FileText, FolderGit2, GitBranch, Github, Globe2, Layers3, LoaderCircle, LockKeyhole, Moon, Plus, RefreshCw, Search, Sun, X, CircleAlert, ArrowUpRight, Trash2, CircleStop} from 'lucide-vue-next'
+import {api,base,get,message,scope,store,size,clearProject,draftCount} from './api'
 const App = defineAsyncComponent(()=>import('./App.vue'))
 import Scenery from './Scenery.vue'
 import RepoIcon from './RepoIcon.vue'
@@ -9,7 +9,9 @@ const entries=shallowRef([]), loaded=ref(false), refreshing=ref(false), failure=
 const dialog=ref(), modal=ref(''), focusBox=ref(), url=ref(''), error=ref(''), canClone=ref(false)
 const working=ref(false), cloneJob=ref(null), checked=ref(null), current=shallowRef(null), workspace=ref()
 const search=ref(), notice=ref(''), filter=ref('all'), dark=ref(get('appearance','light')==='dark')
-let running=true, noteTimeout, pollId, requestId=0
+let running=true, noteTimeout, pollId, pollEpoch=0, requestId=0, checkSeq=0
+const removing=ref(null), review=ref(null), discard=ref(false), checking=ref(false), cancelling=ref(false)
+const risky=computed(()=>review.value && (review.value.risk||review.value.drafts!==0))
 const local=computed(()=>entries.value.filter(r=>r.local))
 const owner=ref(''), version=ref(''), update=ref(null), localName=ref(''), creating=ref(false)
 const releases='https://github.com/YHyy-ops/yunjian-workspace/releases/latest'
@@ -51,8 +53,19 @@ async function refresh(show=false){
     owner.value=data.login
     version.value=data.version
     canClone.value=data.canClone
-    entries.value=data.repositories
     failure.value=''
+    for(const receipt of data.removed||[]){
+      if(clearProject(receipt.id)&&receipt.clean){
+        try {await api('clearReceipt',{},{receipt:receipt.receipt})}
+        catch {failure.value='清理记录未能移除，下次打开会重试。'}
+      }else failure.value='仓库已移除，部分临时文件或草稿未清理。请重新打开云笺重试。'
+    }
+    if(!running||seq!==requestId)return
+    entries.value=data.repositories
+    if(data.download&&!cloneJob.value){
+      checked.value=entries.value.find(e=>e.fullName===data.download.fullName)||data.download
+      readJob(data.download)
+    }
     if(show)banner(data.login?'已刷新 GitHub 仓库清单':'已刷新本地仓库')
     return true
   }catch(e){
@@ -102,6 +115,7 @@ function pop(){
 function show(which){
   error.value=''
   modal.value=which
+  if(which==='update')checkUpdate()
   nextTick(()=>{
     if(!dialog.value.open)dialog.value.showModal()
     if(which==='add' && !checked.value)focusBox.value?.focus()
@@ -109,6 +123,8 @@ function show(which){
 }
 function close(){
   if(working.value)return
+  checkSeq++
+  checking.value=false
   modal.value=''
   dialog.value?.close()
 }
@@ -145,40 +161,96 @@ async function inspect(){
 }
 function readJob(job){
   if(!running)return
-  if(job.state==='ready'){
-    const auto=modal.value==='progress'
-    cloneJob.value=null
-    store('import',null)
-    refresh().then(()=>{
-      const repo=local.value.find(r=>r.id===job.id)
-      if(!repo){error.value='已完成下载，请刷新仓库列表';modal.value='add';return}
-      if(auto && modal.value==='progress'){close();visit(repo)}
-      else{if(modal.value==='progress')close();banner('已添加 '+repo.name)}
-    })
-  }else if(job.state==='failed'){
-    cloneJob.value=null
-    store('import',null)
-    if(modal.value==='progress'){
-      modal.value='add'
-      error.value=job.message
-    }else banner(job.message)
-  }else{
+  const seq=++pollEpoch
+  clearTimeout(pollId)
+  if(job.state==='pending'||job.state==='cancelling'){
     cloneJob.value=job
+    cancelling.value=job.state==='cancelling'
     store('import',job)
-    clearTimeout(pollId)
     pollId=setTimeout(async()=>{
-      try{readJob(await api('import',{job:job.job}))}
-      catch(e){
+      try{
+        const next=await api('import',{job:job.job})
+        if(seq===pollEpoch)readJob(next)
+      }catch(e){
+        if(seq!==pollEpoch)return
         if(e.status===404){readJob({state:'failed',message:'任务已结束，请刷新仓库列表。'});refresh()}
         else readJob(job)
       }
-    },1200)
+    },cancelling.value?300:650)
+    return
   }
+  const auto=modal.value==='progress'&&!cancelling.value
+  cancelling.value=false
+  cloneJob.value=null
+  store('import',null)
+  if(job.state==='ready'){
+    refresh().then(()=>{
+      const repo=local.value.find(r=>r.id===job.id)
+      if(!repo){if(modal.value==='progress')close();banner('已完成下载，请刷新仓库列表');return}
+      if(auto && modal.value==='progress'){close();visit(repo)}
+      else{if(modal.value==='progress')close();banner('已添加 '+repo.name)}
+    })
+  }else if(job.state==='cancelled'){
+    if(modal.value==='progress')close()
+    if(checked.value?.fullName===job.fullName&&modal.value!=='add')checked.value=null
+    banner(job.message)
+  }else if(modal.value==='progress'){
+    modal.value='add'
+    error.value=job.message
+  }else banner(job.message)
+}
+async function cancelClone(){
+  const job=cloneJob.value
+  if(!job||cancelling.value)return
+  const seq=++pollEpoch
+  clearTimeout(pollId)
+  error.value=''
+  cancelling.value=true
+  try{
+    const result=await api('cancelImport',{job:job.job})
+    if(seq===pollEpoch)readJob(result)
+  }catch(e){
+    if(seq!==pollEpoch)return
+    if(modal.value==='progress')error.value=message(e)
+    readJob(job)
+  }
+}
+async function confirmRemoval(repo){
+  if(working.value||!repo.local||current.value)return
+  removing.value=repo
+  review.value=null
+  discard.value=false
+  show('remove')
+  working.value=true
+  try{
+    const info=await api('reviewRemoval',{repo:repo.id})
+    review.value={...info,drafts:draftCount(repo.id)}
+  }catch(e){error.value=message(e)}
+  finally{working.value=false}
+}
+async function removeLocal(){
+  const repo=removing.value, info=review.value
+  if(!info||working.value||!repo?.local||(risky.value&&!discard.value))return
+  working.value=true
+  error.value=''
+  try{
+    const result=await api('removeLocal',{repo:repo.id},{
+      token:info.token,fullName:repo.fullName,confirmed:true,discard:discard.value
+    })
+    const cleared=clearProject(repo.id)
+    entries.value=entries.value.filter(p=>p.id!==repo.id)
+    await refresh()
+    working.value=false
+    close()
+    banner(cleared&&result.clean?'已从本机删除 '+repo.name:'已移除仓库，剩余清理将在下次打开时重试')
+  }catch(e){error.value=message(e);review.value=null}
+  finally{working.value=false}
 }
 async function clone(){
   const item=checked.value
   if(!item||working.value)return
   if(item.local){opened(item);return}
+  error.value=''
   working.value=true
   try{
     const result=await api('import',{}, {fullName:item.fullName})
@@ -216,12 +288,26 @@ async function account(disconnect=false){
   finally{working.value=false}
 }
 async function checkUpdate(){
-  if(working.value)return
+  if(working.value||checking.value)return
+  const seq=++checkSeq
   error.value=''
   update.value=null
+  checking.value=true
+  try {
+    const result=await api('update')
+    if(seq===checkSeq)update.value=result
+  }catch(e){if(seq===checkSeq)error.value='暂时无法检查更新，可以在 GitHub 查看发布记录。'}
+  finally{if(seq===checkSeq)checking.value=false}
+}
+async function updateNow(){
+  if(working.value||!update.value?.newer||jobActive.value)return
+  error.value=''
   working.value=true
-  try {update.value=await api('update')}
-  catch(e){error.value='暂时无法检查更新，可以在 GitHub 查看发布记录。'}
+  try{
+    await api('updateNow',{}, {versionCode:update.value.versionCode})
+    working.value=false
+    close()
+  }catch(e){error.value=message(e);update.value=null}
   finally{working.value=false}
 }
 function back(){
@@ -251,7 +337,7 @@ onMounted(async()=>{
   window.Yunjian.homeReady()
   if(!failure.value)fromLink()
   const pending=get('import')
-  if(pending?.job && pending.state==='pending'){
+  if(!cloneJob.value && pending?.job && ['pending','cancelling'].includes(pending.state)){
     checked.value=entries.value.find(e=>e.fullName===pending.fullName)||pending
     readJob(pending)
   }
@@ -312,8 +398,8 @@ onBeforeUnmount(()=>{
           <div class="state-filter"><select aria-label="按状态筛选" v-model="filter"><option value="all">全部状态</option><option value="ready">已在本机</option><option value="remote">仅 GitHub</option></select><ChevronDown :size="14"/></div>
           <span>操作</span>
         </div>
-        <button class="repo-row repo-item" v-for="repo of results" :key="repo.id || repo.fullName" :aria-label="(repo.local?'打开 ':'添加 ')+repo.fullName" @click="choose(repo)">
-          <span class="repo-main">
+        <div class="repo-row repo-item" v-for="repo of results" :key="repo.id || repo.fullName">
+          <button class="repo-main" :aria-label="(repo.local?'打开 ':'添加 ')+repo.fullName" @click="choose(repo)">
             <RepoIcon :project="repo" :index="entries.indexOf(repo)"/>
             <span class="repo-info">
               <span class="repo-name"><strong class="one-line">{{repo.name}}</strong>
@@ -323,11 +409,16 @@ onBeforeUnmount(()=>{
               </span>
               <small class="one-line">{{repo.owner||'本地仓库'}}<span v-if="isEmpty(repo)" class="empty-note"> · 空仓库</span></small>
             </span>
-          </span>
+          </button>
           <span class="repo-branch" :title="repo.branch"><GitBranch v-if="repo.branch"/><span class="one-line">{{isEmpty(repo)?'空仓库':(repo.branch||'—')}}</span></span>
           <span class="availability" :class="{ready:repo.local}"><i></i>{{repo.local?'已在本机':cloneJob?.fullName===repo.fullName?'正在克隆':'仅 GitHub'}}</span>
-          <span class="row-action"><template v-if="repo.local">打开 <ArrowRight/></template><template v-else><CloudDownload/>{{cloneJob?.fullName===repo.fullName?'查看进度':'克隆'}}</template></span>
-        </button>
+          <div class="row-actions">
+            <span class="row-action" aria-hidden="true"><template v-if="repo.local">打开 <ArrowRight/></template><template v-else><CloudDownload/>{{cloneJob?.fullName===repo.fullName?'查看进度':'克隆'}}</template></span>
+            <button v-if="repo.local" class="remove-action" :aria-label="'从本机删除 '+repo.fullName" title="从本机删除" @click="confirmRemoval(repo)">
+              <Trash2 :size="16"/><span>删除</span>
+            </button>
+          </div>
+        </div>
         <div class="no-projects" v-if="!results.length">
           <LoaderCircle v-if="!loaded" class="spin"/>
           <template v-else-if="query||filter!=='all'"><Search/>未找到匹配的仓库<button @click="query='';filter='all'">清除筛选</button></template>
@@ -386,17 +477,49 @@ onBeforeUnmount(()=>{
       </form>
       <template v-if="modal==='progress'">
         <div class="modal-symbol"><LoaderCircle class="spin"/></div>
-        <h2>正在克隆仓库</h2><p>{{cloneJob?.fullName || checked?.fullName}}</p>
-        <div class="clone-meter"><strong>{{cloneJob?.stage||'连接 GitHub'}}</strong><span v-if="cloneJob?.total>0">{{progress}}%</span></div>
-        <progress v-if="cloneJob?.total>0" :value="progress" max="100"></progress>
-        <p>下载期间请保持云笺运行。可以收起此窗口，继续编辑其他仓库。</p>
-        <div class="dialog-actions"><button class="secondary" @click="close">收起窗口</button></div>
+        <h2 aria-live="polite">{{cancelling?'正在取消下载':'正在克隆仓库'}}</h2><p class="repo-path">{{cloneJob?.fullName || checked?.fullName}}</p>
+        <div class="clone-meter"><strong>{{cancelling?'正在停止下载并清理临时文件':cloneJob?.stage||'连接 GitHub'}}</strong><span v-if="!cancelling&&cloneJob?.total>0">{{progress}}%</span></div>
+        <progress v-if="!cancelling&&cloneJob?.total>0" :value="progress" max="100" aria-label="克隆进度"></progress>
+        <progress v-else aria-label="正在处理"></progress>
+        <p>{{cancelling?'清理完成后会通知你，其他仓库不受影响。':'收起后仍会继续下载。取消下载会清理这次克隆产生的临时文件。'}}</p>
+        <div class="repo-warning" v-if="error" role="alert">{{error}}</div>
+        <div class="dialog-actions">
+          <button class="secondary cancel-transfer" @click="cancelClone" :disabled="cancelling||!cloneJob"><CircleStop/>{{cancelling?'正在清理':'取消下载'}}</button>
+          <button class="primary" @click="close">收起窗口</button>
+        </div>
+      </template>
+      <template v-if="modal==='remove'">
+        <div class="modal-symbol remove-symbol"><Trash2/></div>
+        <h2>从本机删除仓库？</h2>
+        <div class="confirm-repo"><Tablet v-if="removing.offline"/><Github v-else/><strong>{{removing.fullName}}</strong><span v-if="review?.bytes>=0" class="removal-size">{{size(review.bytes)}}</span></div>
+        <p v-if="!review&&working">正在检查本机文件和提交…</p>
+        <template v-if="review">
+          <p v-if="review.offline">这是纯本地仓库。删除后无法从 GitHub 恢复。</p>
+          <p v-else>只删除这台设备上的副本。GitHub 上的仓库不受影响，之后可以重新克隆。</p>
+          <p>本机文件、Git 历史、保存记录和草稿会一并清除。此操作无法撤销。</p>
+          <div v-if="risky" class="repo-warning removal-risk" role="alert">
+            <div v-if="review.unknown">无法确认 Git 同步状态，请先备份重要文件。</div>
+            <div v-if="review.changes">有 {{review.changes}} 个文件尚未提交。</div>
+            <div v-if="review.ahead">比上次同步记录多 {{review.ahead}} 个本地提交，请确认已推送。</div>
+            <div v-if="review.ignored">此仓库还有被 Git 忽略的文件。</div>
+            <div v-if="review.drafts>0">有 {{review.drafts}} 份未保存的草稿。</div>
+            <div v-if="review.drafts<0">无法读取草稿状态，请先确认已备份。</div>
+            <label class="discard-confirm"><input type="checkbox" v-model="discard" :disabled="working">我确认清除本机内容，包括未同步的改动</label>
+          </div>
+        </template>
+        <div v-if="error" class="repo-warning" role="alert">{{error}}</div>
+        <div class="dialog-actions">
+          <button class="secondary" @click="close" :disabled="working">取消</button>
+          <button class="primary warning" @click="removeLocal" :disabled="working||!review||(risky&&!discard)"><LoaderCircle v-if="working" class="spin"/><Trash2 v-else/>{{working&&review?'正在删除':'从本机删除'}}</button>
+        </div>
       </template>
       <template v-if="modal==='help'">
         <h2>使用云笺 Workspace</h2>
         <div class="help-body">
           <h3>选择仓库</h3>
           <p>「继续工作」打开最近的文件。点「添加仓库」可输入 GitHub 链接。已经克隆的仓库可以直接打开。</p>
+          <h3>停止下载或清除副本</h3>
+          <p>点「查看进度」可取消下载并清理临时文件。要移除已下载的仓库，点首页对应行右侧的删除图标。请先推送或备份要保留的内容。</p>
           <h3>在仓库间切换</h3>
           <p>打开文件后，点侧边栏上方的仓库名切换，或点左上角返回首页。切换前可以保存修改或将草稿暂存在本机。</p>
           <h3>保存与同步</h3>
@@ -424,17 +547,18 @@ onBeforeUnmount(()=>{
         <h2>云笺 Workspace</h2>
         <p>Android 平板版 · 当前版本 {{version}}</p>
         <div class="help-body">
-          <h3>{{working?'正在检查更新…':update?(update.newer?'发现新版本 '+update.versionName:'已是最新版本'):'版本与更新'}}</h3>
-          <p v-if="update?.newer">新版本大小 {{size(update.bytes)}}。下载后点开 APK，按系统提示更新。请保留原应用，切勿卸载。</p>
-          <p v-else>新版本通过 GitHub Releases 提供。使用相同签名覆盖安装可保留数据。更新前请先保存草稿，备份重要文件。</p>
+          <h3>{{checking?'正在检查更新…':update?(update.newer?'发现新版本 '+update.versionName:'已是最新版本'):'版本与更新'}}</h3>
+          <p v-if="update?.newer">安装包 {{size(update.bytes)}}。云笺会下载、校验并交给安卓更新，保留本机仓库。若系统要求，请允许云笺安装应用或点「更新」。</p>
+          <p v-else-if="!checking">新版本由云笺的 GitHub 仓库提供。检查更新时不会使用你的 GitHub 令牌。</p>
+          <p v-if="update?.newer && jobActive" class="repo-warning">请先等待仓库下载完成，或取消下载后再更新。</p>
           <details v-if="update?.newer" class="checksum"><summary>查看 SHA-256 校验值</summary><code>{{update.sha256}}</code></details>
           <a class="inline-link" :href="releases" target="_blank" rel="noopener noreferrer">GitHub 发布记录 <ExternalLink :size="14"/></a>
           <a class="inline-link" href="https://github.com/YHyy-ops/yunjian-workspace/blob/main/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener noreferrer" style="margin-left:20px">第三方许可 <ExternalLink :size="14"/></a>
         </div>
         <div class="dialog-actions">
           <button class="secondary" @click="close" :disabled="working">关闭</button>
-          <a v-if="update?.newer" class="primary" :href="update.url" target="_blank" rel="noopener noreferrer"><Download/>下载更新</a>
-          <button v-else class="primary" @click="checkUpdate" :disabled="working"><RefreshCw :class="{spin:working}"/>检查更新</button>
+          <button v-if="update?.newer" class="primary" @click="updateNow" :disabled="working||jobActive"><Download/>立即更新</button>
+          <button v-else class="primary" @click="checkUpdate" :disabled="working||checking"><RefreshCw :class="{spin:checking}"/>{{checking?'正在检查':'检查更新'}}</button>
         </div>
       </template>
       <div v-if="error && (modal==='account'||modal==='update')" class="repo-warning" role="alert"><CircleAlert :size="17"/>{{error}}</div>

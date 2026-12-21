@@ -23,9 +23,9 @@ python3 tests/ui.py
 
 文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。运行后可查看 `build/screens`。不会调用任何个人账号。
 
-如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.3.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.4.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
 
-如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。发布之后可加 `--update`，核对新旧版本检查结果。
+如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。加 `--update` 可在实际收到 Git 对象后中止另一次临时克隆、检查目录清理，并核对版本清单。随后按安卓客户端相同的 HTTPS 跳转策略匿名下载已发布的 APK，验证进度、长度和 SHA-256。
 
 要在测试 AVD 上复测文件和 Git 核心，启动 Android 模拟器并安装 SDK Platform Tools 后执行以下命令。测试包只在模拟器的临时目录运行，不写入正式应用的数据目录。
 
@@ -39,6 +39,13 @@ ANDROID_SERIAL=emulator-5554 python3 tools/device_tests.py
 python3 tools/build.py
 ANDROID_SERIAL=emulator-5554 python3 tools/native_ui.py
 ```
+
+### 应用内更新和仓库清理回归测试
+
+- `CoreTests` 在元数据读取、临时 Git 仓库初始化、展开大文件时分别取消。还会测试已完成的任务、过期任务编号、清理中断恢复、未提交改动和本地提交警告、重复克隆、删除范围及符号链接。删除只会读取本机 Git 状态。先把项目移出工作区，清空后留下空目录，完整模式按项目编号清除草稿并确认完成。
+- 更新测试覆盖受限的 HTTPS 来源、文件大小、流式摘要、下载中断、重复选择或版本不符。网页层只能选择已检查的版本号。原生层在私有缓存中校验 APK，检查当前应用和候选包的签名、包名与版本，写入安卓安装会话时再校验一次。安装组件和回调接收器均不对外导出。
+- 安卓 12 及以上申请 `USER_ACTION_NOT_REQUIRED`，仍需处理系统要求的交互。首次请求安装权限后从系统设置返回，按实际授权状态继续或提示重试。检查未授权、取消授权、允许来源、取消安装及升级保留文件等路径，分别测试完整模式与基础编辑器。自更新测试应使用同一调试密钥签名的低版本和高版本 APK，隔离于正式应用。严禁分发调试包或将调试更新源编入正式包。
+- 在 `tests/ui.py` 中用合成仓库验证收起后取消、重试、删除确认、草稿隔离、重新克隆，及版本面板只向安卓提交选定版本号。在 `tools/native_ui.py` 中测试原生删除时先取消再确认，并核对另一仓库仍可读取。
 
 ### 安卓大文件回归测试
 
@@ -71,7 +78,7 @@ unset YUNJIAN_PASSWORD
 1. 用 `apksigner verify --verbose --print-certs` 核对签名证书，再用 `zipalign -c -P 16 4` 验证对齐。使用与之前相同的证书。用测试设备分别进行首次安装、覆盖安装和数据保留测试。
 2. 创建 `v主版本.次版本.补丁号` 的 GitHub Release 草稿。优先使用附件发布 `build/Yunjian-Workspace-版本号.apk` 及同名的 `.sha256` 校验文件。若附件接口不可用，将这两个文件单独复制到仓库的 `downloads/` 目录并提交到 `main`。仅添加正式签名的文件，每个版本使用新文件名。
 3. 验证公开下载的 APK 与构建产物逐字节一致后，将 `build/latest.json` 复制到 `updates/stable.json` 并提交至 `main`。若使用 `downloads/` 目录，需在清单顶层增加 `"repositoryDownload": true`。应用检查约定文件名、校验值格式与版本号。更新 README 和发布说明首行中的下载链接，将发布标签指向本次提交并发布。
-4. 在旧版本中点击「检查更新」，确认链接指向刚发布的 APK。安装新版本后，检查项目、保存历史和设置是否保留。
+4. 在旧版本中点「检查更新」，确认版本和下载内容与公开 APK 一致。1.0.3 及以前从浏览器打开下载包，1.0.4 起点「立即更新」进入原生安装流程。安装新版本后，检查项目、保存历史和设置是否保留。
 
 安装 Android Build Tools 后可以离线复查正式包。使用当前版本对应的源码和校验文件。在发布前执行 `python3 tools/verify_release.py --manifest build/latest.json`，在本仓库的 `downloads/` 模式下发布后可直接执行 `python3 tools/verify_release.py`。也可传入已下载的 APK 路径。脚本检查尺寸、摘要、正式签名、包名、版本号、权限和必要文件。
 

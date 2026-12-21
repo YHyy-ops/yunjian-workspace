@@ -77,7 +77,10 @@ def exercise(browser):
     page.expose_function('testBridge', api)
     page.add_init_script("""window.Yunjian={
         appearance(){},homeReady(){window.homeMounted=!!document.querySelector('.home')},
-        call(id,route,body){window.testBridge(route,body).then(data=>window.yunjianReply(id,data))}
+        call(id,route,body){
+          if(route==='updateNow')window.lastUpdate=JSON.parse(body).body
+          window.testBridge(route,body).then(data=>window.yunjianReply(id,data))
+        }
     }""")
     btn = lambda t: page.get_by_role('button',name=t,exact=True)
     shot = lambda name: page.screenshot(path=out/(name+'.png'),animations='disabled')
@@ -88,20 +91,19 @@ def exercise(browser):
         page.wait_for_function('window.homeMounted === true')
         page.evaluate('document.fonts.ready')
         shot('home')
-        btn('版本与更新').tap()
-        btn('检查更新').tap()
-        expect(page.get_by_text('发现新版本 1.1.0')).to_be_visible()
-        expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
-            'https://github.com/YHyy-ops/yunjian-workspace/releases/download/v1.1.0/Yunjian-Workspace-1.1.0.apk')
-        back()
-        page.reload()
-        btn('打开 随手记').wait_for()
-        page.wait_for_function('window.homeMounted === true')
-        btn('版本与更新').tap()
-        btn('检查更新').tap()
-        expect(page.get_by_role('link', name='下载更新')).to_have_attribute('href',
-            'https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.1.0.apk')
-        back()
+        assert page.evaluate('window.lastUpdate===undefined')
+        for attempt in range(2):
+            btn('版本与更新').tap()
+            expect(page.get_by_text('发现新版本 1.1.0')).to_be_visible()
+            expect(page.get_by_role('link', name='下载更新')).to_have_count(0)
+            shot('update')
+            btn('立即更新').tap()
+            expect(page.locator('dialog[open]')).to_have_count(0)
+            assert page.evaluate('window.lastUpdate') == {'versionCode': 10100}
+            assert len(page.context.pages) == 1
+            page.reload()
+            btn('打开 随手记').wait_for()
+            page.wait_for_function('window.homeMounted === true')
         btn('打开 随手记').tap()
         page.locator('button[title="sample.pdf"]').first.tap(timeout=4500)
         btn('下一页').tap()
@@ -162,6 +164,20 @@ def exercise(browser):
         page.get_by_placeholder('owner/repository 或 GitHub HTTPS 地址').fill('https://github.com/demo/journal.git')
         btn('检查仓库').tap()
         btn('克隆并打开').tap()
+        btn('收起窗口').tap()
+        btn('版本与更新').tap()
+        expect(btn('立即更新')).to_be_disabled()
+        back()
+        page.reload()
+        btn('查看进度').tap()
+        shot('cancel-download')
+        btn('取消下载').tap()
+        expect(page.get_by_text('已取消下载，本次临时文件已清理')).to_be_visible()
+        expect(btn('打开 demo/journal')).to_have_count(0)
+        btn('添加仓库').tap()
+        page.get_by_placeholder('owner/repository 或 GitHub HTTPS 地址').fill('demo/journal')
+        btn('检查仓库').tap()
+        btn('克隆并打开').tap()
         btn('分栏').tap(timeout=25000)
         expect(editor).to_contain_text('示例仓库')
         editor.focus()
@@ -199,9 +215,64 @@ def exercise(browser):
         for width,height in [(800,1280),(640,760),(412,866),(360,716),(1280,800)]:
             page.set_viewport_size({'width':width,'height':height})
             assert page.locator('.home').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            assert page.locator('.repo-item').first.evaluate("""row => {
+              for (const selector of ['.row-action', '.remove-action']){
+                const box=row.querySelector(selector).getBoundingClientRect()
+                const button=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('button')
+                if(!button?.matches(selector==='.row-action'?'.repo-main':'.remove-action'))return false
+              }
+              return true
+            }"""), 'open and remove must have separate hit areas at ' + str(width)
             if width==800: shot('portrait')
+        btn('从本机删除 读书笔记').tap()
+        expect(page.locator('.removal-size')).to_be_visible()
+        expect(btn('从本机删除')).to_be_disabled()
+        expect(page.get_by_text('这是纯本地仓库。删除后无法从 GitHub 恢复。')).to_be_visible()
+        btn('取消').tap()
+        btn('打开 读书笔记').wait_for()
+        btn('打开 demo/journal').tap()
+        btn('分栏').tap()
+        editor.focus()
+        page.keyboard.press('Control+End')
+        page.keyboard.insert_text('不要恢复此草稿')
+        btn('返回我的仓库').first.tap()
+        btn('暂存草稿').tap()
+        repo_id = page.evaluate("JSON.parse(localStorage.getItem('yj:recent-project'))")
+        page.evaluate("""id=>{
+          localStorage.setItem('git:message:'+id,'sample')
+          localStorage.setItem('draft:other:README.md','unrelated')
+        }""", repo_id)
+        btn('从本机删除 demo/journal').tap()
+        expect(page.get_by_text('有 1 份未保存的草稿。')).to_be_visible()
+        expect(btn('从本机删除')).to_be_disabled()
+        shot('remove-local')
+        page.get_by_role('checkbox').check()
+        btn('从本机删除').tap()
+        expect(btn('打开 demo/journal')).to_have_count(0)
+        expect(btn('打开 读书笔记')).to_be_visible()
+        expect(btn('打开 随手记')).to_be_visible()
+        assert page.evaluate("""id=>Object.keys(localStorage).every(k=>!k.includes(id)) &&
+          !localStorage.getItem('yj:recent-project') && localStorage.getItem('draft:other:README.md')==='unrelated'""",repo_id)
+        btn('添加仓库').tap()
+        page.get_by_placeholder('owner/repository 或 GitHub HTTPS 地址').fill('demo/journal')
+        btn('检查仓库').tap()
+        btn('克隆并打开').tap()
+        btn('分栏').tap(timeout=20000)
+        expect(editor).to_contain_text('另一台设备的更新',timeout=20000)
+        expect(editor).not_to_contain_text('不要恢复此草稿')
+        back()
+        btn('版本与更新').tap()
+        expect(page.get_by_text('已是最新版本')).to_be_visible()
+        expect(btn('立即更新')).to_have_count(0)
+        btn('检查更新').tap()
+        expect(page.get_by_role('alert')).to_contain_text('暂时无法检查更新')
+        expect(btn('立即更新')).to_have_count(0)
+        btn('检查更新').tap()
+        expect(btn('立即更新')).to_be_enabled()
+        page.locator('.hub-dialog .dialog-actions').get_by_text('关闭',exact=True).tap()
+        assert page.evaluate('window.lastUpdate===undefined')
         assert not errors, errors
-        print('PASS:', (str(options.apk) if package else 'dist'), 'both update paths, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 5 viewport sizes')
+        print('PASS:', (str(options.apk) if package else 'dist'), 'in-app update, retry, current version, cancel and restart clone, delete and reclone, isolated draft cleanup, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 5 viewport sizes')
     except Exception:
         try:
             shot('failure')

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.yhyyops.yunjian" android:versionCode="10003" android:versionName="1.0.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.yhyyops.yunjian" android:versionCode="10004" android:versionName="1.0.4">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <application android:label="云笺 Workspace" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher"
         android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false"
         android:resizeableActivity="true" android:supportsRtl="true" android:theme="@style/Yunjian">
@@ -16,5 +18,9 @@
         <activity android:name=".QuickEditActivity" android:exported="true" android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"/>
+        <activity android:name=".UpdateActivity" android:exported="false" android:launchMode="singleTop"
+            android:theme="@style/YunjianUpdate"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"/>
+        <receiver android:name=".InstallResult" android:exported="false"/>
     </application>
 </manifest>

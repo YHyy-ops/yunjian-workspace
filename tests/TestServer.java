@@ -45,17 +45,27 @@ public final class TestServer {
             public void signOut(){}
         }) {
             private int checks;
+            private boolean firstClone = true;
             @Override JSONObject update(long code) throws Exception {
+                checks++;
+                if (checks == 4) return updateInfo(json("versionName", args[0], "versionCode", code,
+                    "apk", "Yunjian-Workspace-" + args[0] + ".apk", "sha256", sha(new byte[0]), "bytes", 5200000), code);
+                if (checks == 5) throw new IOException("simulated network outage");
                 return updateInfo(json("versionName", "1.1.0", "versionCode", 10100,
                   "apk", "Yunjian-Workspace-1.1.0.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
-                  "repositoryDownload", ++checks > 1), code);
+                  "repositoryDownload", checks > 1), code);
             }
             @Override public String origin(String name) {
                 require(PROJECT.equals(name), 403, "测试仅使用本地模拟远端");
                 return remote.toUri().toString();
             }
-            @Override JSONObject inspect(String name) {
+            @Override JSONObject inspect(String name, TransferControl transfer) {
                 origin(name);
+                if (transfer != null && firstClone) {
+                    firstClone = false;
+                    // Deterministic cancellation opportunity in the synthetic UI fixture.
+                    try { Thread.sleep(60000); } catch (InterruptedException ignored) { transfer.check(); }
+                }
                 return json("fullName", PROJECT, "name", "journal", "owner", "demo", "visibility", "public",
                     "branch", "main", "size", 1, "local", false);
             }
@@ -69,8 +79,14 @@ public final class TestServer {
                 while ((line = reader.readLine()) != null) {
                     try {
                         JSONObject q = new JSONObject(line);
-                        JSONObject data = q.getString("route").equals("testOtherDevice") ? otherDevice(temp, remote)
-                            : desk.request(q.getString("route"), q.getJSONObject("params"), q.getJSONObject("body"));
+                        String route = q.getString("route");
+                        JSONObject body = q.optJSONObject("body");
+                        JSONObject data;
+                        if (route.equals("testOtherDevice")) data = otherDevice(temp, remote);
+                        else if (route.equals("updateNow")) {
+                            require(body.length() == 1, 400, "Only a previously checked version may be selected");
+                            data = json("started", desk.takeUpdate(body.getLong("versionCode")).getBoolean("newer"));
+                        } else data = desk.request(route, q.getJSONObject("params"), body);
                         System.out.println(json("result", data));
                     } catch (Exception e) {
                         System.out.println(json("error", safeError(e), "status", e instanceof Problem ? ((Problem)e).status : 500));

@@ -59,7 +59,13 @@ def main():
     check('application-debuggable' not in badging and "minSdkVersion:'28'" in badging and
           "targetSdkVersion:'35'" in badging, 'Unexpected Android target or debug settings')
     check(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.MULTILINE)
-          == ['android.permission.INTERNET'], 'Unexpected Android permissions')
+          == ['android.permission.INTERNET', 'android.permission.REQUEST_INSTALL_PACKAGES',
+              'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION'], 'Unexpected Android permissions')
+    tree = subprocess.check_output([tools / 'aapt2', 'dump', 'xmltree', apk, '--file', 'AndroidManifest.xml'], text=True)
+    for component, name in [('activity', 'UpdateActivity'), ('receiver', 'InstallResult')]:
+        entries = re.findall(rf'E: {component} \(.*?\n((?:\s+A: .*?\n)+)', tree)
+        check(any(name in entry and re.search(r'android:exported[^=]*=false', entry) for entry in entries),
+              name + ' must exist and be private to this app')
     with ZipFile(apk) as z:
         check(z.testzip() is None, 'Broken APK entry')
         check({'assets/index.html', 'assets/THIRD_PARTY_LICENSES.txt', 'classes.dex',

@@ -40,6 +40,10 @@ class Hub implements GitOps.Host {
     }
 
     private static String get(String path, String token, boolean raw) throws Exception {
+        return get(path, token, raw, null);
+    }
+
+    private static String get(String path, String token, boolean raw, TransferControl transfer) throws Exception {
         HttpsURLConnection c = (HttpsURLConnection) new URL("https://api.github.com" + path).openConnection();
         c.setConnectTimeout(16000);
         c.setReadTimeout(30000);
@@ -49,6 +53,7 @@ class Hub implements GitOps.Host {
         c.setRequestProperty("User-Agent", "Yunjian-Workspace/Android");
         if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
         try {
+            if (transfer != null) transfer.watch(c);
             int code = c.getResponseCode();
             if (code == 401) throw new Problem(code, "GitHub 令牌无效或已过期，请重新连接账号");
             if (code == 404) throw new Problem(code, "未找到仓库或内容，请检查地址和访问权限");
@@ -74,9 +79,11 @@ class Hub implements GitOps.Host {
             "size", repo.optLong("size", 0), "local", false);
     }
 
-    JSONObject inspect(String name) throws Exception {
+    JSONObject inspect(String name) throws Exception { return inspect(name, null); }
+
+    JSONObject inspect(String name, TransferControl transfer) throws Exception {
         origin(name);
-        return format(new JSONObject(get("/repos/" + name, token(), false)));
+        return format(new JSONObject(get("/repos/" + name, token(), false, transfer)));
     }
 
     JSONArray catalog() throws Exception {
@@ -104,7 +111,7 @@ class Hub implements GitOps.Host {
             ? REPO_URL + "/raw/refs/heads/main/downloads/" + asset
             : REPO_URL + "/releases/download/v" + name + "/" + asset;
         return json("newer", next > code, "versionName", name, "versionCode", next, "sha256", sha,
-            "url", path, "bytes", length, "apk", asset);
+            "url", path, "bytes", length, "apk", asset, "repositoryDownload", stable.optBoolean("repositoryDownload"));
     }
 
     JSONObject update(long currentCode) throws Exception {

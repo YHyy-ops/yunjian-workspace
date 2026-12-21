@@ -172,6 +172,21 @@ public final class NativeSmoke extends Instrumentation {
             expect("我的仓库");
             expect("平板测试");
             progress("created a file and an offline project");
+            click("从本机删除 平板测试");
+            expect("删除后无法从 GitHub 恢复");
+            click("取消");
+            expect("平板测试");
+            click("从本机删除 平板测试");
+            click("我确认清除本机内容，包括未同步的改动");
+            click("从本机删除");
+            // The old list is briefly visible between the confirmation closing and the disk work.
+            // Wait for the actual directory to disappear and for the UI to render the shorter list.
+            act("post-removal list", v -> v instanceof ListView && ((ListView)v).getCount() == 1
+                    && tree.getParentFile().getParentFile().listFiles().length == 1, v -> {});
+            expect("随手记");
+            if (!localTree().equals(tree) || !new File(tree, "notes.md").isFile())
+                throw new AssertionError("Removal affected a different project");
+            progress("cancelled then confirmed local-only removal, other tree still intact");
             result.putString("result", "NATIVE_UI_PASS");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {

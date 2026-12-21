@@ -71,12 +71,19 @@ final class Support {
         } finally { Files.deleteIfExists(tmp); }
     }
 
-    static void cleanTemp(File file) {
-        if (!Files.isSymbolicLink(file.toPath()) && file.isDirectory()) {
-            File[] list = file.listFiles();
-            if (list != null) for (File child : list) cleanTemp(child);
-        }
-        file.delete();
+    // The caller owns this directory. Never follow a link out of it.
+    static boolean emptyDirectory(File folder) {
+        if (Files.isSymbolicLink(folder.toPath())) return false;
+        File[] files = folder.listFiles();
+        if (files == null) return false;
+        boolean ok = true;
+        for (File f : files) ok &= cleanTemp(f);
+        return ok;
+    }
+
+    static boolean cleanTemp(File file) {
+        if (!Files.isSymbolicLink(file.toPath()) && file.isDirectory()) emptyDirectory(file);
+        return file.delete() || Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
     static String safeError(Throwable e) {

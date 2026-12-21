@@ -97,14 +97,48 @@ final class NativeGit {
         run("正在检查更新", () -> desk.request("update", json(), json()), result -> {
             boolean newer = result.getBoolean("newer");
             String text = "本机版本 " + version;
-            if (newer) text += "\n\n" + result.getString("apk") + "   " +
-                String.format(Locale.ROOT, "%.2f MiB", result.getLong("bytes") / 1048576.0) +
-                "\nSHA-256\n" + result.getString("sha256") + "\n\n用浏览器下载后点开安装包，按系统提示更新。请勿卸载旧版。";
+            if (newer) text += "\n\n安装包 " + String.format(Locale.ROOT, "%.2f MiB", result.getLong("bytes") / 1048576.0)
+                + "。云笺会自动下载、校验并交给安卓更新，保留本机仓库。若系统要求，请允许云笺安装应用或点「更新」。";
             AlertDialog.Builder d = dialog(newer ? "发现新版本 " + result.getString("versionName") : "已是最新版本")
                 .setMessage(text).setNeutralButton("发布记录", (a, w) -> AssetClient.external(owner, Hub.LATEST))
                 .setNegativeButton("关闭", null);
-            if (newer) d.setPositiveButton("下载更新", (a, w) -> AssetClient.external(owner, result.optString("url")));
+            if (newer) d.setPositiveButton("立即更新", (a, w) -> owner.requestUpdate(result.optLong("versionCode"), -1));
             d.show();
+        });
+    }
+
+    void remove(String id) {
+        JSONObject key = json("repo", id);
+        run("正在检查本机仓库", () -> desk.request("reviewRemoval", key, json()), r -> {
+            String name = r.getString("fullName");
+            StringBuilder info = new StringBuilder(name).append("\n\n");
+            if (r.optLong("bytes", -1L) >= 0) info.append("本机文件合计  ")
+                    .append(android.text.format.Formatter.formatFileSize(owner, r.optLong("bytes"))).append("\n\n");
+            info.append(r.optBoolean("offline") ? "这是纯本地仓库，删除后无法从 GitHub 恢复。"
+                    : "只删除本机副本，GitHub 上的仓库不受影响。");
+            info.append("本机文件、Git 历史、保存记录和草稿会一并清除，无法撤销。完整模式的草稿将在下次打开时清理。");
+            if (r.optBoolean("unknown")) info.append("\n\n无法确认 Git 同步状态，请先备份重要文件。");
+            if (r.optInt("changes") > 0) info.append("\n尚未提交的文件数  ").append(r.getInt("changes"));
+            if (r.optInt("ahead") > 0) info.append("\n比上次同步记录多 ").append(r.getInt("ahead")).append(" 个本地提交，请确认已推送。");
+            if (r.optBoolean("ignored")) info.append("\n仓库还有被 Git 忽略的文件。");
+            CheckBox confirm = new CheckBox(owner);
+            confirm.setText("我确认清除本机内容，包括未同步的改动");
+            confirm.setPadding(dp(6), dp(10), dp(14), dp(10));
+            FrameLayout box = new FrameLayout(owner);
+            box.setPadding(dp(17), 0, dp(8), 0);
+            box.addView(confirm);
+            AlertDialog d = dialog("从本机删除仓库？").setMessage(info).setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("从本机删除", (a, w) -> {
+                    if (confirm.isChecked()) run("正在清理本机文件", () -> desk.request("removeLocal", key,
+                        json("token", r.optString("token"), "fullName", name, "confirmed", true, "discard", true)), result -> {
+                        home.run();
+                        toast(result.optBoolean("clean") ? "已从本机删除 " + name : "已移除仓库，下次打开时将重试清理");
+                    });
+                }).show();
+            Button remove = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            remove.setEnabled(false);
+            confirm.setOnCheckedChangeListener((v, checked) -> remove.setEnabled(checked));
         });
     }
 
@@ -158,21 +192,39 @@ final class NativeGit {
             String info = data.getString("visibility").equals("private") ? "私有" : "公开";
             dialog("克隆到本机").setMessage(full + "\n\n" + info + "  ·  " + data.getString("branch") +
                 "  ·  约 " + data.getLong("size") + " KiB\n将下载默认分支及其历史记录。")
-                .setPositiveButton("开始克隆", (d, w) -> perform(busy("正在克隆 " + full),
-                    () -> desk.request("import", json(), json("fullName", full)), this::progress))
+                .setPositiveButton("开始克隆", (d, w) -> run("正在开始克隆",
+                    () -> desk.request("import", json(), json("fullName", full)), this::resumeDownload))
                 .setNegativeButton("取消", null).show();
         });
+    }
+
+    void resumeDownload(JSONObject job) throws Exception {
+        AlertDialog d = dialog("正在克隆 " + job.optString("fullName"))
+                .setMessage("正在连接…").setCancelable(false).setNegativeButton("取消下载", null).show();
+        Button stop = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+        stop.setOnClickListener(v -> {
+            stop.setEnabled(false);
+            d.setMessage("正在停止下载并清理临时文件…");
+            try { desk.cancelImport(job.optString("job")); }
+            catch (Exception e) { if (!closed() && d.isShowing()) { stop.setEnabled(true); error(e); } }
+        });
+        progress(d, job);
     }
 
     private void progress(AlertDialog d, JSONObject r) throws Exception {
         switch (r.getString("state")) {
             case "ready": d.dismiss(); home.run(); toast("仓库已保存到本机"); return;
+            case "cancelled": d.dismiss(); home.run(); toast(r.getString("message")); return;
             case "failed": throw new Problem(400, r.getString("message"));
-            case "pending":
+            case "pending": case "cancelling":
                 int count = r.optInt("total");
-                d.setMessage(r.getString("stage") + (count > 0 ? "   " + r.optInt("completed") + " / " + count : "…"));
+                Button stop = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+                if (r.optString("state").equals("cancelling")) stop.setEnabled(false);
+                d.setMessage(!stop.isEnabled() ? "正在停止下载并清理临时文件…" :
+                        r.getString("stage") + (count > 0 ? "   " + r.optInt("completed") + " / " + count : "…")
+                        + "\n取消下载会清理本次克隆的临时文件。");
                 String job = r.getString("job");
-                ui.postDelayed(() -> perform(d, () -> desk.request("import", json("job", job), json()), this::progress), 600);
+                ui.postDelayed(() -> perform(d, () -> desk.request("import", json("job", job), json()), this::progress), 500);
                 return;
             default: throw new Problem(500, "请重新查看仓库列表");
         }

@@ -152,6 +152,10 @@ final class BasicEditor {
     private interface ItemClick { void select(int index); }
 
     private void list(List<String> names, List<String> descriptions, boolean search, ItemClick click) {
+        list(names, descriptions, search, click, null);
+    }
+
+    private void list(List<String> names, List<String> descriptions, boolean search, ItemClick click, ItemClick remove) {
         final List<Integer> shown = new ArrayList<>();
         for (int i = 0; i < names.size(); i++) shown.add(i);
         ListView view = new ListView(owner);
@@ -168,16 +172,32 @@ final class BasicEditor {
                 LinearLayout row = (LinearLayout)reused;
                 if (row == null) {
                     row = new LinearLayout(owner);
-                    row.setOrientation(LinearLayout.VERTICAL);
-                    row.setPadding(dp(14), dp(11), dp(14), dp(11));
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(14), dp(11), dp(10), dp(11));
+                    LinearLayout text = new LinearLayout(owner);
+                    text.setOrientation(LinearLayout.VERTICAL);
                     TextView top = label("", 16, INK, true);
                     top.setSingleLine();
                     top.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                    row.addView(top);
-                    row.addView(label("", 13, MUTED, false));
+                    text.addView(top);
+                    text.addView(label("", 13, MUTED, false));
+                    place(row, text, 0, -2, 1, 0, 0);
+                    if (remove != null) {
+                        Button del = button("删除", false, () -> {});
+                        del.setFocusable(false);
+                        del.setTextColor(0xffa93e36);
+                        del.setBackground(fill(0xfffff1ed, 10));
+                        place(row, del, -2, dp(44), 0, 8, 0);
+                    }
                 }
-                ((TextView)row.getChildAt(0)).setText(names.get(i));
-                ((TextView)row.getChildAt(1)).setText(descriptions.get(i));
+                LinearLayout text = (LinearLayout)row.getChildAt(0);
+                ((TextView)text.getChildAt(0)).setText(names.get(i));
+                ((TextView)text.getChildAt(1)).setText(descriptions.get(i));
+                if (remove != null) {
+                    View del = row.getChildAt(1);
+                    del.setContentDescription("从本机删除 " + names.get(i));
+                    del.setOnClickListener(v -> { if (!busy) remove.select(i); });
+                }
                 return row;
             }
         };
@@ -242,10 +262,12 @@ final class BasicEditor {
                 titles.add(p.getString("fullName"));
                 notes.add((p.optBoolean("offline") ? "本地仓库" : "GitHub 本地副本") + "  ·  " + p.getString("branch"));
             }
-            list(titles, notes, false, i -> { repo = ids.get(i); project = titles.get(i); files(); });
+            list(titles, notes, false, i -> { repo = ids.get(i); project = titles.get(i); files(); },
+                    i -> git.remove(ids.get(i)));
             String version = data.getString("version");
             Button releases = button("云笺 " + version + "  ·  检查更新", false, () -> git.update(version));
             place(column, releases, -1, dp(46), 0, 0, 12);
+            if (data.optJSONObject("download") != null) git.resumeDownload(data.getJSONObject("download"));
         });
     }
 
