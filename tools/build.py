@@ -54,6 +54,30 @@ def compile_java(paths, libs, dest):
         '-classpath', os.pathsep.join(map(str, libs)), '-d', dest, *paths)
 
 
+def android_dex(sources, libs, platform, tools, tmp):
+    """One Android compilation path for both APKs and the on-device test suite."""
+    # D8 must see exactly one definition. Select classes from the hash-verified
+    # original for dexing only. Keep the Maven artifact and JVM classpath intact.
+    upstream = [lib for lib in libs if lib.name.startswith('org.eclipse.jgit-')]
+    if len(upstream) != 1:
+        raise ValueError('Expected one JGit dependency')
+    cache = 'org/eclipse/jgit/lib/InflaterCache'
+    compat = APP.parent / 'androidCompat/java' / (cache + '.java')
+    jgit = tmp / 'jgit-dex-input.jar'
+    with zipfile.ZipFile(upstream[0]) as source, zipfile.ZipFile(jgit, 'w') as dest:
+        if source.namelist().count(cache + '.class') != 1:
+            raise ValueError('JGit inflater API changed, review the Android compatibility class')
+        for entry in source.namelist():
+            if entry.endswith('.class') and entry != cache + '.class':
+                dest.writestr(entry, source.read(entry))
+    dex_libs = [jgit if lib == upstream[0] else lib for lib in libs]
+    classes = tmp / 'classes'
+    compile_java([*sources, compat], [platform, *dex_libs], classes)
+    run('jar', 'cf', tmp / 'app.jar', '-C', classes, '.')
+    run(tools / 'd8', '--release', '--min-api', '28', '--lib', platform,
+        '--output', tmp, tmp / 'app.jar', *dex_libs)
+
+
 def tests(args, libs, tmp):
     src = APP / 'java' / PACKAGE.replace('.', '/')
     java = [p for p in src.glob('*.java') if not p.name.endswith('Activity.java') and 'import android.' not in p.read_text()]
@@ -107,16 +131,12 @@ def main(args):
                     '-dname', 'CN=Local Development')
         unsigned = tmp / 'unsigned.apk'
         aligned = tmp / 'aligned.apk'
-        classes = tmp / 'classes'
         aapt = tools / 'aapt2'
         run(aapt, 'compile', '--dir', APP / 'res', '-o', tmp / 'res.zip')
         more = [] if args.release else ['--debug-mode', '--rename-manifest-package', PACKAGE + '.debug']
         run(aapt, 'link', '-o', unsigned, '-I', platform, '--manifest', mf, '-A', 'dist',
             '--min-sdk-version', 28, '--target-sdk-version', 35, *more, tmp / 'res.zip')
-        compile_java(sorted((APP / 'java').rglob('*.java')), [platform, *libs], classes)
-        run('jar', 'cf', tmp / 'app.jar', '-C', classes, '.')
-        run(tools / 'd8', '--release', '--min-api', 28, '--lib', platform,
-            '--output', tmp, tmp / 'app.jar', *libs)
+        android_dex(sorted((APP / 'java').rglob('*.java')), libs, platform, tools, tmp)
         with zipfile.ZipFile(unsigned, 'a', compression=zipfile.ZIP_DEFLATED) as apk:
             apk.write('THIRD_PARTY_LICENSES.txt', 'assets/THIRD_PARTY_LICENSES.txt')
             for dex in tmp.glob('classes*.dex'):

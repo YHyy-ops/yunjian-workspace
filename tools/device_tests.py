@@ -17,10 +17,7 @@ if '--execute' not in sys.argv:
     with tempfile.TemporaryDirectory(dir=out) as folder:
         tmp = Path(folder)
         src = [p for p in (b.APP / 'java').rglob('*.java') if not p.name.endswith('Activity.java') and 'import android.' not in p.read_text()]
-        b.compile_java(src + [Path('tests/CoreTests.java')], [android, *libs], tmp / 'bin')
-        b.run('jar', 'cf', tmp / 'tests.jar', '-C', tmp / 'bin', '.')
-        b.run(tools / 'd8', '--release', '--min-api', '28', '--lib', android,
-              '--output', tmp, tmp / 'tests.jar', *libs)
+        b.android_dex(src + [Path('tests/CoreTests.java')], libs, android, tools, tmp)
         with zipfile.ZipFile(jar, 'w', compression=zipfile.ZIP_DEFLATED) as apk:
             for dex in tmp.glob('classes*.dex'):
                 apk.write(dex, dex.name)

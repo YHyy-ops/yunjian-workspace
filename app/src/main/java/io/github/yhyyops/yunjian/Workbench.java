@@ -147,17 +147,27 @@ final class Workbench {
             try {
                 JSONObject p = hub.inspect(fullName).put("id", key).put("local", true);
                 require(id("git:" + p.getString("fullName")).equals(key), 409, "仓库名称已更改，请重新添加");
-                require(root.toFile().getUsableSpace() > p.optLong("size") * 2048L + 50_000_000L,
-                        413, "剩余空间可能不足以展开此仓库，请先清理空间");
+                stage = "正在检查本机存储";
+                long available = root.toFile().getUsableSpace();
+                long estimated = p.optLong("size") * 2048L + 50_000_000L;
+                // File.getUsableSpace() can return zero if the filesystem cannot report a value.
+                // Let the actual write report ENOSPC when no estimate is available.
+                if (available > 0 && available <= estimated) {
+                    throw new Problem(413, "预计需要约 " + ((estimated + 1048575) / 1048576)
+                            + " MiB，云笺当前可用 " + (available / 1048576) + " MiB。请释放空间后重试。");
+                }
                 dir = Files.createTempDirectory(staging, "clone-");
                 Files.createDirectories(dir.resolve("tree"));
                 prepareGit();
+                stage = "正在获取远端分支";
                 new GitOps(new LocalFiles(dir), p, hub, this).initialize();
+                stage = "正在保存仓库";
+                done = total = 0;
                 write(dir.resolve("project.json"), p.toString().getBytes(UTF8));
                 Files.move(dir, projects.resolve(key), StandardCopyOption.ATOMIC_MOVE);
                 state = "ready";
             } catch (Exception | LinkageError e) {
-                message = safeError(e);
+                message = stage.replaceFirst("^正在", "") + "失败。" + safeError(e);
                 state = "failed";
             } finally { if (dir != null) cleanTemp(dir.toFile()); }
         }

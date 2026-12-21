@@ -2,7 +2,7 @@
 
 面向 Android 平板的本地编辑器和 Git 工作台。把仓库下载到平板，断网时也能阅读、编辑和提交。重新联网后，可以在应用里核对差异、拉取更新和推送到 GitHub。
 
-[下载 Android 安装包 · 1.0.2 · 4.89 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.2.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
+[下载 Android 安装包 · 1.0.3 · 4.89 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.3.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
 
 ![云笺首页，示例为本地随手记](docs/home.png)
 
@@ -13,6 +13,12 @@
 3. 打开云笺，点「随手记」直接开始使用。无需运行电脑、服务器或终端。
 
 支持 Android 9 及以上的平板和手机，建议使用 Android 12 及以上系统并保持系统 WebView 更新。应用只声明联网权限。导入和导出由 Android 文件选择器完成。
+
+### 旧版在「正在展开文件」时失败
+
+1.0.3 修复了部分安卓设备克隆或拉取大文件时的解压错误。若旧版在展开文件时提示「请确认文件可用、空间充足」，请先保存手头的修改，点首页「检查更新」或直接下载上方 APK，打开后选择「更新」。保留原应用和本地数据。
+
+升级后回到首页，重新克隆上次失败的仓库。失败的临时副本没有保留，需要重新下载。无需删除 GitHub 中的文件。若仓库已经在本机，请先检查「Git 同步」中的本地改动。新版会标明失败步骤，容量预检不足时会显示预计所需容量和应用可用容量。
 
 ### 系统 WebView 暂时不可用时
 

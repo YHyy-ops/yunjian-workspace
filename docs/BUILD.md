@@ -23,7 +23,7 @@ python3 tests/ui.py
 
 文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。运行后可查看 `build/screens`。不会调用任何个人账号。
 
-如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.2.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.3.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
 
 如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。发布之后可加 `--update`，核对新旧版本检查结果。
 
@@ -39,6 +39,14 @@ ANDROID_SERIAL=emulator-5554 python3 tools/device_tests.py
 python3 tools/build.py
 ANDROID_SERIAL=emulator-5554 python3 tools/native_ui.py
 ```
+
+### 安卓大文件回归测试
+
+桌面 Java 和安卓关闭解压流的行为有差异。请使用上方的 `device_tests.py` 在安卓上测试大文件。测试会创建一个超过 2 MiB 的二进制附件，经过本地 Git 远端推送、拉取和完整克隆，再逐字节核对文件并检查工作区。测试不读取个人仓库。
+
+云笺使用的 JGit 5.13 会在归还解压器时调用 `Inflater.reset()`。部分 Android 实现会在关闭 `InflaterInputStream` 时提前释放外部传入的解压器，导致这里抛出 `Inflater has been closed`。从 1.0.3 起，安卓构建在 `app/src/androidCompat` 中提供同一接口，每个读取器按需获取独立的解压器，用完后直接释放。大文件仍按流读取，阈值仍为 2 MiB。
+
+`tools/build.py` 中的 `android_dex` 供 APK 和模拟器测试共用。脚本验证原始 Maven 包的 SHA-256，生成临时 D8 输入时只排除上游的 `org/eclipse/jgit/lib/InflaterCache.class`，用安卓实现替代。桌面测试继续使用原始 JGit。升级 JGit 时要复查这一接口、解压器的生命周期和 Android 回归结果，确认上游已经兼容后再移除适配。
 
 ### 启动中断恢复
 

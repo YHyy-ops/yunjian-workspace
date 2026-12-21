@@ -186,6 +186,58 @@ public final class CoreTests {
         b.commit("notes.txt"); b.push();
         Device c = new Device("C");
         check(!Files.exists(c.files.resolve("notes.txt")), "deleted file submitted");
+        streamingTests(b, c);
+    }
+
+    /** Exercise the actual packed-object stream, including Android's inflater close order. */
+    static void streamingTests(Device writer, Device reader) throws Exception {
+        String path = "资料/多页附件.pdf";
+        byte[] bytes = new byte[3 * 1024 * 1024 + 37];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte)(i * 73);
+        write(writer.files.resolve(path), bytes);
+        writer.commit(path);
+        writer.push();
+        reader.pull();
+        check(Arrays.equals(bytes, Files.readAllBytes(reader.files.existing(path))), "large file fast-forward pull");
+        Hub offline = new Hub(null) {
+            @Override public String origin(String full) {
+                if (!DEST.equals(full)) throw new AssertionError("unexpected test remote");
+                return HOST.origin(full);
+            }
+            @Override public String token() { return ""; }
+            @Override public JSONObject author() { return HOST.author(); }
+            @Override JSONObject inspect(String full) {
+                return json("fullName", full, "name", "notes", "branch", "main", "size", 4096);
+            }
+        };
+        Workbench app = new Workbench(base.resolve("streaming").toFile(), offline, "test", 1);
+        try {
+            JSONObject job = app.request("import", json(), json("fullName", DEST));
+            long start = System.nanoTime();
+            while (job.getString("state").equals("pending")) {
+                if (System.nanoTime() - start > 180_000_000_000L) throw new AssertionError("clone timed out");
+                Thread.sleep(50);
+                job = app.request("import", json("job", job.getString("job")), json());
+            }
+            check(job.getString("state").equals("ready"), "full import past 2 MiB threshold " + job.optString("message"));
+            String id = job.getString("id");
+            check(Arrays.equals(bytes, Files.readAllBytes(app.files(id).existing(path))), "large clone matches every byte");
+            JSONObject status = app.request("git", json("repo", id), json("action", "status")).getJSONObject("result");
+            check(status.getJSONArray("changes").length() == 0 && status.getString("head").equals(writer.call("status").getString("head")),
+                    "large clone publishes a clean Git worktree");
+        } finally { app.stop(); }
+    }
+
+    static void errorTests() {
+        String unknown = safeError(new IOException("/private/path/demo-credential"));
+        check(!unknown.contains("空间") && !unknown.contains("private") && !unknown.contains("credential"),
+                "unclassified errors neither imply low space nor expose private values");
+        check(safeError(new IOException("nested", new NullPointerException("Inflater has been closed"))).contains("解压器"),
+                "closed inflater gets an actionable diagnosis");
+        check(safeError(new IOException("write failed: ENOSPC (No space left on device)")).contains("空间不足"),
+                "real disk exhaustion retains a distinct warning");
+        check(safeError(new FileSystemException("test", null, "File name too long")).contains("路径"),
+                "overlong path recognized separately");
     }
 
     static void applicationTests() throws Exception {
@@ -241,6 +293,7 @@ public final class CoreTests {
         base = Files.createTempDirectory(parent, "yj-test-");
         try {
             GitEnvironment.install(base.resolve("config").toFile());
+            errorTests();
             startupTests();
             localTests();
             gitTests();
