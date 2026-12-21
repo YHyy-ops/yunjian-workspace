@@ -153,12 +153,17 @@ public final class NativeSmoke extends Instrumentation {
             click("创建");
             expect("已保存到本机");
             click("返回");
+            // Before the reload finishes, the old editor's title also reads notes.md.
+            expect("本机文件  ·  3 个文件");
             expect("notes.md");
+            progress("created a local file");
             click("返回");
+            expect("我的仓库");
             click("添加仓库");
             click("新建本地仓库");
             fill("仓库名称", "平板测试");
             click("创建");
+            expect("我的仓库");
             expect("平板测试");
             progress("created a file and an offline project");
             result.putString("result", "NATIVE_UI_PASS");
