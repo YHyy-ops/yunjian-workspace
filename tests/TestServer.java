@@ -4,11 +4,40 @@ import static io.github.yhyyops.yunjian.Support.*;
 import java.io.*;
 import java.nio.file.*;
 import org.json.*;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.transport.RefSpec;
 
 /** Line-delimited JSON on stdin for the browser UI test. Never included in the APK. */
 public final class TestServer {
+    private static final String PROJECT = "demo/journal";
+
+    private static void change(Git git, Path remote, String text) throws Exception {
+        Files.write(git.getRepository().getWorkTree().toPath().resolve("README.md"), text.getBytes(UTF8));
+        git.add().addFilepattern("README.md").call();
+        git.commit().setAuthor("Demo", "demo@example.org").setCommitter("Demo", "demo@example.org")
+            .setMessage("更新示例文档").call();
+        git.push().setRemote(remote.toUri().toString()).setRefSpecs(new RefSpec("refs/heads/main:refs/heads/main")).call();
+    }
+
+    /** A second checkout must see the tablet's push before it can contribute another change. */
+    private static JSONObject otherDevice(Path temp, Path remote) throws Exception {
+        try (Git git = Git.cloneRepository().setURI(remote.toUri().toString()).setBranch("main")
+                .setDirectory(temp.resolve("second").toFile()).call()) {
+            String text = string(Files.readAllBytes(temp.resolve("second/README.md")));
+            require(text.contains("平板端修改"), 409, "测试远端未收到平板提交");
+            change(git, remote, text + "\n另一台设备的更新\n");
+            return json("received", true);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path temp = Files.createTempDirectory("yj-ui-");
+        Path remote = temp.resolve("demo.git");
+        GitEnvironment.install(temp.resolve("config").toFile());
+        try (Git bare = Git.init().setBare(true).setInitialBranch("main").setDirectory(remote.toFile()).call();
+             Git seed = Git.init().setInitialBranch("main").setDirectory(temp.resolve("seed").toFile()).call()) {
+            change(seed, remote, "# 示例仓库\n");
+        }
         Hub hub = new Hub(new Hub.Session(){
             public String secret(){return "";}
             public JSONObject identity(){return json("login","");}
@@ -21,10 +50,18 @@ public final class TestServer {
                   "apk", "Yunjian-Workspace-1.1.0.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
                   "repositoryDownload", ++checks > 1), code);
             }
-            @Override JSONObject inspect(String name) { throw new Problem(503, "离线测试"); }
+            @Override public String origin(String name) {
+                require(PROJECT.equals(name), 403, "测试仅使用本地模拟远端");
+                return remote.toUri().toString();
+            }
+            @Override JSONObject inspect(String name) {
+                origin(name);
+                return json("fullName", PROJECT, "name", "journal", "owner", "demo", "visibility", "public",
+                    "branch", "main", "size", 1, "local", false);
+            }
         };
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, UTF8))) {
-            Workbench desk = new Workbench(temp.toFile(), hub, "1.0.0", 10000);
+            Workbench desk = new Workbench(temp.toFile(), hub, args[0], Long.parseLong(args[1]));
             try {
                 Path pdf = Paths.get("build", "test-document.pdf");
                 if (Files.isRegularFile(pdf)) desk.importFile(id("local:随手记"), "sample.pdf", Files.newInputStream(pdf));
@@ -32,7 +69,8 @@ public final class TestServer {
                 while ((line = reader.readLine()) != null) {
                     try {
                         JSONObject q = new JSONObject(line);
-                        JSONObject data = desk.request(q.getString("route"), q.getJSONObject("params"), q.getJSONObject("body"));
+                        JSONObject data = q.getString("route").equals("testOtherDevice") ? otherDevice(temp, remote)
+                            : desk.request(q.getString("route"), q.getJSONObject("params"), q.getJSONObject("body"));
                         System.out.println(json("result", data));
                     } catch (Exception e) {
                         System.out.println(json("error", safeError(e), "status", e instanceof Problem ? ((Problem)e).status : 500));

@@ -21,9 +21,9 @@ python3 -m playwright install chromium
 python3 tests/ui.py
 ```
 
-文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端和合成文档。运行后可查看 `build/screens`。不会调用任何个人账号。
+文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。运行后可查看 `build/screens`。不会调用任何个人账号。
 
-如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.0.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.1.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
 
 如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。发布之后可加 `--update`，核对新旧版本检查结果。
 
@@ -31,6 +31,13 @@ python3 tests/ui.py
 
 ```sh
 ANDROID_SERIAL=emulator-5554 python3 tools/device_tests.py
+```
+
+原生界面测试需要 Android 10 或更高版本的独立模拟器。先编译调试包，再在没有安装云笺调试版或测试程序的模拟器上运行以下命令。测试用 Android Instrumentation 打开原生编辑器，用合成图片和示例文字核对图片预览、编辑保存、差异、选择性提交、新建文件与仓库。它不会清空已有应用或使用发布签名。
+
+```sh
+python3 tools/build.py
+ANDROID_SERIAL=emulator-5554 python3 tools/native_ui.py
 ```
 
 ## 正式版

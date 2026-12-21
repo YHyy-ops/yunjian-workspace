@@ -1,0 +1,295 @@
+package io.github.yhyyops.yunjian;
+
+import static io.github.yhyyops.yunjian.Support.*;
+
+import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.View;
+import android.view.Gravity;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+/** Native controls for the same Git and update services used in the full editor. */
+final class NativeGit {
+    private final MainActivity owner;
+    private final Workbench desk;
+    private final Executor executor;
+    private final Runnable home, files;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private interface Accept { void show(JSONObject result) throws Exception; }
+
+    NativeGit(MainActivity activity, Workbench workbench, Executor pool, Runnable home, Runnable files) {
+        owner = activity;
+        desk = workbench;
+        executor = pool;
+        this.home = home;
+        this.files = files;
+    }
+
+    private int dp(int n) { return Math.round(n * owner.getResources().getDisplayMetrics().density); }
+    private boolean closed() { return owner.isFinishing() || owner.isDestroyed(); }
+    private AlertDialog.Builder dialog(String title) { return new AlertDialog.Builder(owner).setTitle(title); }
+    private void toast(String msg) { Toast.makeText(owner, msg, Toast.LENGTH_LONG).show(); }
+    private void error(Throwable e) {
+        dialog("操作未完成").setMessage(safeError(e)).setPositiveButton("知道了", null).show();
+    }
+
+    private AlertDialog busy(String label) {
+        return dialog(label).setMessage("请稍候…").setCancelable(false).show();
+    }
+
+    private void run(String label, Callable<JSONObject> task, Accept accept) {
+        perform(busy(label), task, (progress, data) -> {
+            progress.dismiss();
+            accept.show(data);
+        });
+    }
+
+    private interface Step { void show(AlertDialog progress, JSONObject data) throws Exception; }
+    private void perform(AlertDialog progress, Callable<JSONObject> task, Step step) {
+        if (closed()) return;
+        executor.execute(() -> {
+            try {
+                JSONObject result = task.call();
+                ui.post(() -> {
+                    if (closed()) return;
+                    try { step.show(progress, result); }
+                    catch (Exception | LinkageError e) { progress.dismiss(); error(e); }
+                });
+            } catch (Exception | LinkageError e) {
+                ui.post(() -> {
+                    if (closed()) return;
+                    progress.dismiss();
+                    error(e);
+                });
+            }
+        });
+    }
+
+    private void input(String title, String help, String hint, String ok, Consumer<String> submit) {
+        EditText field = new EditText(owner);
+        field.setHint(hint);
+        field.setTextSize(16);
+        field.setSingleLine();
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        FrameLayout box = new FrameLayout(owner);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(field);
+        AlertDialog d = dialog(title).setMessage(help).setView(box)
+            .setPositiveButton(ok, null).setNegativeButton("取消", null).show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = field.getText().toString().trim();
+            if (value.isEmpty()) { field.setError("请填写内容"); return; }
+            d.dismiss();
+            submit.accept(value);
+        });
+    }
+
+    void update(String version) {
+        run("正在检查更新", () -> desk.request("update", json(), json()), result -> {
+            boolean newer = result.getBoolean("newer");
+            String text = "本机版本 " + version;
+            if (newer) text += "\n\n" + result.getString("apk") + "   " +
+                String.format(Locale.ROOT, "%.2f MiB", result.getLong("bytes") / 1048576.0) +
+                "\nSHA-256\n" + result.getString("sha256") + "\n\n用浏览器下载后点开安装包，按系统提示更新。请勿卸载旧版。";
+            AlertDialog.Builder d = dialog(newer ? "发现新版本 " + result.getString("versionName") : "已是最新版本")
+                .setMessage(text).setNeutralButton("发布记录", (a, w) -> AssetClient.external(owner, Hub.LATEST))
+                .setNegativeButton("关闭", null);
+            if (newer) d.setPositiveButton("下载更新", (a, w) -> AssetClient.external(owner, result.optString("url")));
+            d.show();
+        });
+    }
+
+    private void connect() {
+        owner.connectBasic(value -> run("正在连接 GitHub", () -> {
+            desk.connect(value);
+            return json();
+        }, result -> home.run()));
+    }
+
+    void account(String login) {
+        if (login.isEmpty()) { connect(); return; }
+        dialog("GitHub 账号").setMessage("当前账号   @" + login + "\n断开会清除本机凭据和远端列表，已下载的仓库保留在设备上。")
+            .setNegativeButton("关闭", null).setPositiveButton("更换令牌", (d, w) -> connect())
+            .setNeutralButton("断开连接", (d, w) ->
+                run("正在断开", () -> { desk.signOut(); return json(); }, result -> home.run())).show();
+    }
+
+    void add(boolean connected) {
+        String[] choices = connected ? new String[]{"输入 GitHub 仓库地址", "新建本地仓库", "浏览已授权仓库"}
+                                     : new String[]{"输入 GitHub 仓库地址", "新建本地仓库", "连接 GitHub 账号"};
+        dialog("添加仓库").setItems(choices, (d, index) -> {
+            if (index == 0) {
+                input("克隆 GitHub 仓库", "支持 GitHub HTTPS 地址或仓库全名。私有仓库请先连接 GitHub。", "所有者/仓库名", "查看仓库",
+                    raw -> inspect(raw.replaceFirst("(?i)^https://github\\.com/", "").replaceFirst("/$", "").replaceFirst("\\.git$", "")));
+            } else if (index == 1) {
+                input("新建本地仓库", "仅存放在此设备，可以离线提交。", "仓库名称", "创建",
+                    name -> run("正在创建仓库", () -> desk.request("newLocal", json(), json("name", name)), r -> home.run()));
+            } else if (connected) catalog();
+            else connect();
+        }).setNegativeButton("取消", null).show();
+    }
+
+    private void catalog() {
+        run("正在读取 GitHub 仓库", () -> desk.request("repositories", json("refresh", true), json()), data -> {
+            JSONArray catalog = data.getJSONArray("repositories");
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < catalog.length(); i++) {
+                JSONObject item = catalog.getJSONObject(i);
+                if (!item.getBoolean("local")) names.add(item.getString("fullName"));
+            }
+            if (names.isEmpty()) { toast("暂无可添加的仓库，请检查令牌授权范围"); return; }
+            dialog("选择要克隆的仓库").setItems(names.toArray(new String[0]), (d, i) -> inspect(names.get(i)))
+                .setNegativeButton("取消", null).show();
+        });
+    }
+
+    private void inspect(String name) {
+        run("正在核对仓库", () -> desk.request("inspect", json(), json("fullName", name)), data -> {
+            String full = data.getString("fullName");
+            String info = data.getString("visibility").equals("private") ? "私有" : "公开";
+            dialog("克隆到本机").setMessage(full + "\n\n" + info + "  ·  " + data.getString("branch") +
+                "  ·  约 " + data.getLong("size") + " KiB\n将下载默认分支及其历史记录。")
+                .setPositiveButton("开始克隆", (d, w) -> perform(busy("正在克隆 " + full),
+                    () -> desk.request("import", json(), json("fullName", full)), this::progress))
+                .setNegativeButton("取消", null).show();
+        });
+    }
+
+    private void progress(AlertDialog d, JSONObject r) throws Exception {
+        switch (r.getString("state")) {
+            case "ready": d.dismiss(); home.run(); toast("仓库已保存到本机"); return;
+            case "failed": throw new Problem(400, r.getString("message"));
+            case "pending":
+                int count = r.optInt("total");
+                d.setMessage(r.getString("stage") + (count > 0 ? "   " + r.optInt("completed") + " / " + count : "…"));
+                String job = r.getString("job");
+                ui.postDelayed(() -> perform(d, () -> desk.request("import", json("job", job), json()), this::progress), 600);
+                return;
+            default: throw new Problem(500, "请重新查看仓库列表");
+        }
+    }
+
+    private void command(String repo, String title, Callable<JSONObject> request, Accept success) {
+        run(title, () -> desk.request("git", json("repo", repo), request.call()).getJSONObject("result"), success);
+    }
+
+    void sync(String repo) { status(repo, false); }
+    private void status(String repo, boolean check) {
+        command(repo, check ? "正在检查远端" : "正在读取本机改动",
+            () -> json("action", check ? "check" : "status"), data -> panel(repo, new GitReview(data)));
+    }
+
+    private void action(LinearLayout list, AlertDialog panel, String title, Runnable go) {
+        Button button = new Button(owner);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setTextColor(0xff4354da);
+        button.setBackgroundResource(android.R.drawable.list_selector_background);
+        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        button.setOnClickListener(v -> { panel.dismiss(); go.run(); });
+        list.addView(button, -1, dp(49));
+    }
+
+    private void panel(String repo, GitReview s) {
+        LinearLayout list = new LinearLayout(owner);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(16), dp(8), dp(16), dp(4));
+        TextView text = new TextView(owner);
+        text.setText(s.summary());
+        text.setTextColor(0xff38455e);
+        text.setTextSize(15);
+        text.setLineSpacing(dp(4), 1);
+        text.setPadding(dp(8), dp(4), dp(8), dp(8));
+        list.addView(text);
+        ScrollView scroll = new ScrollView(owner);
+        scroll.addView(list);
+        AlertDialog panel = dialog("Git 同步").setView(scroll).setNegativeButton("关闭", null).create();
+        if (s.canPull()) action(list, panel, s.diverged() ? "拉取并合并" : "拉取更新", () -> review(repo, s, false));
+        if (s.canPush()) action(list, panel, "推送到 GitHub", () -> review(repo, s, true));
+        if (s.remote) action(list, panel, s.checked ? "重新检查远端" : "检查远端", () -> status(repo, true));
+        if (!s.block.isEmpty() || s.changes.length() != s.selectable.length())
+            action(list, panel, "查看受限改动", () -> disabled(repo, s));
+        if (s.block.isEmpty() && s.selectable.length() > 0) {
+            action(list, panel, "查看差异", () -> diff(repo, s));
+            action(list, panel, "勾选提交", () -> choose(repo, s));
+        }
+        if (!s.head.isEmpty()) action(list, panel, "最近提交", () -> dialog("最近提交").setMessage(s.log("recent"))
+            .setPositiveButton("返回", (d, w) -> panel(repo, s)).show());
+        panel.show();
+    }
+
+    private void disabled(String repo, GitReview s) {
+        StringBuilder rows = new StringBuilder(s.block);
+        for (int i = 0; i < s.changes.length(); i++) {
+            JSONObject row = s.changes.optJSONObject(i);
+            if (!row.optString("disabled").isEmpty())
+                rows.append('\n').append(GitReview.item(row)).append(" · ").append(row.optString("disabled"));
+        }
+        dialog("受限改动").setMessage(rows.toString().trim()).setPositiveButton("返回", (d, w) -> panel(repo, s)).show();
+    }
+
+    private String[] items(GitReview s) {
+        String[] rows = new String[s.selectable.length()];
+        for (int i = 0; i < rows.length; i++) rows[i] = GitReview.item(s.selectable.optJSONObject(i));
+        return rows;
+    }
+
+    private void diff(String repo, GitReview s) {
+        dialog("查看差异").setItems(items(s), (d, index) -> {
+            JSONObject row = s.selectable.optJSONObject(index);
+            command(repo, "正在比较", () -> s.request("diff").put("files", new JSONArray().put(row)), data -> {
+                StringBuilder body = new StringBuilder(data.optString("notice"));
+                if (data.has("lines")) {
+                    body.append("+").append(data.optInt("plus")).append("   −").append(data.optInt("minus")).append("\n\n");
+                    JSONArray lines = data.getJSONArray("lines");
+                    for (int i = 0; i < lines.length(); i++) body.append(lines.getString(i)).append('\n');
+                    if (data.optBoolean("truncated")) body.append("\n预览已截断，提交会包含完整文件。");
+                }
+                AlertDialog view = dialog(row.getString("path")).setMessage(body)
+                    .setNegativeButton("返回", (a, w) -> panel(repo, s))
+                    .setPositiveButton("勾选提交", (a, w) -> choose(repo, s)).show();
+                TextView text = view.findViewById(android.R.id.message);
+                if (text != null) { text.setTypeface(Typeface.MONOSPACE); text.setTextSize(14); }
+            });
+        }).setNegativeButton("返回", (d, w) -> panel(repo, s)).show();
+    }
+
+    private void choose(String repo, GitReview s) {
+        boolean[] checked = new boolean[s.selectable.length()];
+        AlertDialog d = dialog("选择要提交的改动").setMultiChoiceItems(items(s), checked,
+                (a, index, value) -> checked[index] = value)
+            .setNegativeButton("返回", (a, w) -> panel(repo, s)).setPositiveButton("继续", null).show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            JSONArray selected = new JSONArray();
+            for (int i = 0; i < checked.length; i++) if (checked[i]) selected.put(s.selectable.optJSONObject(i));
+            if (selected.length() < 1 || selected.length() > 500) { toast("请选择 1 至 500 项改动"); return; }
+            d.dismiss();
+            input("提交到本机 · " + s.branch, s.author + "\n\n" + GitReview.entries(selected),
+                "填写提交说明", "本地提交", note -> command(repo, "正在提交",
+                    () -> s.request("commit").put("files", selected).put("message", note),
+                    result -> { toast(result.getString("message")); sync(repo); }));
+        });
+    }
+
+    private void review(String repo, GitReview s, boolean push) {
+        command(repo, "正在核对两端差异", () -> s.review(push), details ->
+            dialog(push ? "确认推送到 GitHub？" : (s.diverged() ? "确认拉取并合并？" : "确认拉取更新？"))
+                .setMessage(s.preview(push, details)).setNegativeButton("取消", null)
+                .setPositiveButton(push ? "确认推送" : "确认拉取", (d, w) ->
+                    command(repo, push ? "正在推送" : "正在拉取", () -> s.confirm(push), result -> {
+                        toast(result.getString("message"));
+                        if (result.optBoolean("updated")) files.run();
+                        else sync(repo);
+                    })).show());
+    }
+}

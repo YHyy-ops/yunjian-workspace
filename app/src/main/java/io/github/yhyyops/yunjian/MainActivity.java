@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private static final ExecutorService requests = Executors.newSingleThreadExecutor();
     private static Workbench workbench;
     private static final int EXPORT = 101, IMPORT = 102;
+    private static final int NATIVE_EXPORT = -2, NATIVE_IMPORT = -3;
     private WebView web;
     private FrameLayout container;
     private Transfer pending;
@@ -227,9 +228,12 @@ public class MainActivity extends Activity {
     }
 
     private void deliver(int id, JSONObject result, Throwable err) {
-        if (id == -1) {
-            if (err != null) runOnUiThread(() -> {
-                if (!gone()) Toast.makeText(this, safeError(err), Toast.LENGTH_LONG).show();
+        if (id < 0) {
+            runOnUiThread(() -> {
+                if (gone()) return;
+                if (err != null) Toast.makeText(this, safeError(err), Toast.LENGTH_LONG).show();
+                else if (id == NATIVE_IMPORT && basic != null && !result.optBoolean("cancelled"))
+                    basic.imported(result.optString("path"));
             });
             return;
         }
@@ -279,7 +283,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void account(int id) {
+    void connectBasic(java.util.function.Consumer<String> connect) { account(-1, connect); }
+
+    private void account(int id) { account(id, null); }
+
+    private void account(int id, java.util.function.Consumer<String> nativeConnect) {
         EditText field = new EditText(this);
         field.setSingleLine(true);
         field.setHint("github_pat_…");
@@ -302,6 +310,7 @@ public class MainActivity extends Activity {
                 if (value.isEmpty()) { field.setError("请粘贴令牌"); return; }
                 field.getText().clear();
                 dialog.dismiss();
+                if (nativeConnect != null) { nativeConnect.accept(value); return; }
                 requests.execute(() -> {
                     try { workbench.connect(value); deliver(id, json("ok", true), null); }
                     catch (Exception | LinkageError e) { deliver(id, null, e); }
@@ -337,6 +346,36 @@ public class MainActivity extends Activity {
     void exportText(String repo, String path, String text) {
         try { choose(new Transfer(-1, false, json("repo", repo, "path", path), json("text", text))); }
         catch (Exception e) { deliver(-1, null, e); }
+    }
+
+    void nativeFile(String repo, String path) {
+        boolean importing = path == null;
+        int id = importing ? NATIVE_IMPORT : NATIVE_EXPORT;
+        requests.execute(() -> {
+            try {
+                Transfer t = new Transfer(id, importing, json("repo", repo, "path", importing ? "" : path), json());
+                runOnUiThread(() -> choose(t));
+            } catch (Exception e) { deliver(id, null, e); }
+        });
+    }
+
+    private void exported(Transfer t, Uri uri) {
+        if (gone()) return;
+        String mime = AssetClient.mime(t.name);
+        if (t.id != NATIVE_EXPORT || !(mime.equals("application/pdf") || mime.startsWith("image/") ||
+                mime.startsWith("text/") || mime.equals("application/msword") ||
+                mime.startsWith("application/vnd.openxmlformats-officedocument.") || mime.startsWith("application/vnd.ms-"))) {
+            Toast.makeText(this, "已导出 " + t.name, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("已导出文件")
+            .setMessage(t.name + "\n\n可用其他应用打开这份副本。在外部修改副本不会更改仓库原文件。")
+            .setNegativeButton("完成", null).setPositiveButton("打开副本", (d, w) -> {
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { startActivity(Intent.createChooser(view, "打开副本")); }
+                catch (RuntimeException e) { Toast.makeText(this, "文件已保存，请用文件管理器打开", Toast.LENGTH_LONG).show(); }
+            }).show();
     }
 
     private void choose(Transfer t) {
@@ -381,7 +420,7 @@ public class MainActivity extends Activity {
                         else Files.copy(t.original, out);
                     }
                     deliver(t.id, json("ok", true), null);
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "已导出 " + t.name, Toast.LENGTH_SHORT).show());
+                    runOnUiThread(() -> exported(t, uri));
                 }
             } catch (Exception e) { deliver(t.id, null, e); }
         });

@@ -62,7 +62,9 @@ def tests(args, libs, tmp):
     if args.github:
         run('java', '-cp', cp, PACKAGE + '.GitHubReadTest', *(['--check-update'] if args.update else []))
     elif args.serve:
-        run('java', '-cp', cp, PACKAGE + '.TestServer')
+        mf = ElementTree.parse(APP / 'AndroidManifest.xml').getroot()
+        run('java', '-cp', cp, PACKAGE + '.TestServer',
+            mf.get(ANDROID + 'versionName'), mf.get(ANDROID + 'versionCode'))
     else:
         run('java', '-ea', '-cp', cp, PACKAGE + '.CoreTests')
 

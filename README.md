@@ -2,7 +2,7 @@
 
 面向 Android 平板的本地编辑器和 Git 工作台。把仓库下载到平板，断网时也能阅读、编辑和提交。重新联网后，可以在应用里核对差异、拉取更新和推送到 GitHub。
 
-[下载 Android 安装包 · 1.0.0 · 4.87 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.0.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
+[下载 Android 安装包 · 1.0.1 · 4.89 MiB](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.1.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
 
 ![云笺首页，示例为本地随手记](docs/home.png)
 
@@ -18,12 +18,18 @@
 
 云笺内置独立的安卓基础编辑器。完整界面无法加载时会尝试切换到基础编辑器。启动较久时也可以点「打开基础编辑器」。首次启动后，在支持快捷方式的桌面上长按应用图标，选择「基础编辑器」即可直接进入。
 
-基础编辑器可以浏览已保存到这台设备的仓库，筛选、新建、编辑和导出文本。它和完整模式共用文件和保存历史。离开前请点「保存」。完整版里尚未保存到文件的草稿需要在完整版中恢复。若需 Markdown 预览、PDF 或 Git 同步，请先更新系统 WebView，再点「完整模式」。
+从 1.0.1 起，基础编辑器也支持连接 GitHub、克隆仓库、查看差异、按文件提交、拉取和推送。两个模式共用本机仓库和保存历史。切换前请点「保存」，完整模式中尚未保存到文件的草稿需在完整模式中恢复。
+
+1. 点「添加仓库」输入地址，或在连接 GitHub 后选择「浏览已授权仓库」。
+2. 打开仓库后可按名称或路径筛选文件。「添加文件」支持新建文本、从平板导入文本、图片或 PDF。可双击或双指缩放 PNG、JPEG、WebP 等图片。PDF、SVG、Word 等可用「导出原文件」保存到指定位置，再用其他应用打开副本。修改副本不会自动改动仓库文件。
+3. 在文件列表点「Git 同步 → 检查远端」，有更新时核对变更并确认拉取。
+4. 保存文本后回到文件列表，点「Git 同步 → 查看差异 → 勾选提交」。填写提交说明，确认本地提交。再次检查远端，核对目标分支和提交后再推送。
+5. 首页底部可「检查更新」。若需 Markdown 预览或 PDF 阅读，请更新系统 WebView，再点「完整模式」。
 
 ## 从 GitHub 开始
 
 - **公开仓库**　点「添加仓库」，填写 `owner/repo` 或 GitHub HTTPS 地址，确认克隆。云笺下载默认分支和该分支的历史，初次下载请保持应用运行。
-- **私有仓库和推送**　点首页右上角「连接 GitHub」。在 [GitHub](https://github.com/settings/personal-access-tokens/new?name=Yunjian%20Workspace&contents=write&metadata=read) 创建细粒度个人访问令牌，选择需要的仓库。克隆和拉取需要 Contents 读取权限，推送需要读写权限。只在应用的原生密码框粘贴令牌。已授权的仓库可在首页刷新。
+- **私有仓库和推送**　点首页的「连接 GitHub」。在 [GitHub](https://github.com/settings/personal-access-tokens/new?name=Yunjian%20Workspace&contents=write&metadata=read) 创建细粒度个人访问令牌，选择需要的仓库。克隆和拉取需要 Contents 读取权限，推送需要读写权限。只在应用的原生密码框粘贴令牌。已授权的仓库可在首页刷新。
 - **仅本机使用**　选择「添加仓库 → 本地新建」。本地仓库支持在设备上提交。若计划推送到 GitHub，请先在那里创建仓库，再在云笺克隆。支持空仓库的首次提交。
 
 ### 首次连接 GitHub
@@ -38,7 +44,7 @@
 1. 开始工作前，点「Git 同步」检查 GitHub 更新。有新提交时核对变化，再确认拉取。
 2. 在平板上保存文件。每次覆盖文本前会保留原内容，可从「更多操作 → 保存历史」找回最近 20 份。
 3. 在「Git 同步」里点击文件名看差异，勾选需要的文件，填写说明并提交。这一步只写入本地 Git 仓库。
-4. 点击「推送到 GitHub」，检查仓库名、分支、全部待推送提交和文件列表，然后确认。应用不做强制推送。两端均有更新时，先拉取并确认合并。合并预检发现冲突时停止，工作区保持原样。
+4. 点击「推送到 GitHub」，检查仓库名、分支、待推送提交和文件摘要，然后确认。应用不做强制推送。两端均有更新时，先拉取并确认合并。合并预检发现冲突时停止，工作区保持原样。
 
 ![分栏编辑 Markdown 与公式](docs/editor.png)
 
@@ -47,7 +53,11 @@
 
 ![只勾选 README.md，保留另一个文件在工作区](docs/git.png)
 
-示例中的「随手记」只在本机保存。通过 GitHub 克隆的项目还会显示「拉取更新」和「推送到 GitHub」。令牌缺少写权限、已过期或分支受保护时，远端可能拒绝推送。请先保留本地提交，核对账号权限和分支规则，再刷新同步状态。
+示例中的「随手记」只在本机保存。通过 GitHub 克隆的项目还会显示「拉取更新」和「推送到 GitHub」。
+
+![推送确认页，显示模拟仓库 demo/journal、main 分支、提交和变化文件](docs/push.png)
+
+确认推送会上传当前分支的所有待推送提交。文件摘要只显示两端最终版本的差异，历史提交里的内容也会上传。令牌缺少写权限、已过期或分支受保护时，远端可能拒绝推送。请先保留本地提交，核对账号权限和分支规则，再刷新同步状态。
 
 </details>
 

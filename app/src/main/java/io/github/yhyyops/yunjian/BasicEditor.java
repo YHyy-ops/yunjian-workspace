@@ -4,6 +4,7 @@ import static io.github.yhyyops.yunjian.Support.*;
 
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -15,7 +16,7 @@ import java.util.*;
 import java.util.concurrent.Executor;
 import org.json.*;
 
-/** An independent, WebView-free way to reach local files and export work. */
+/** An independent, WebView-free way to edit local files and synchronize with GitHub. */
 final class BasicEditor {
     private static final int INK = 0xff18223d, MUTED = 0xff53617d, BLUE = 0xff4354da;
     private static final int PAPER = 0xfff4f6fc, TINT = 0xffe9edff;
@@ -24,6 +25,7 @@ final class BasicEditor {
     private final Executor executor;
     private final FrameLayout frame;
     private final String reason;
+    private final NativeGit git;
     private LinearLayout column;
     private TextView subtitle;
     private EditText editor;
@@ -39,6 +41,7 @@ final class BasicEditor {
         this.executor = pool;
         this.frame = frame;
         this.reason = why;
+        this.git = new NativeGit(owner, desk, executor, this::home, this::files);
     }
 
     private int dp(int n) { return (int)(n * owner.getResources().getDisplayMetrics().density + .5f); }
@@ -197,12 +200,12 @@ final class BasicEditor {
                     for (int i = 0; i < names.size(); i++)
                         if (names.get(i).toLowerCase(Locale.ROOT).contains(query)) shown.add(i);
                     adapter.notifyDataSetChanged();
-                    subtitle.setText("本机文本  ·  " + shown.size() + " 个文件");
+                    subtitle.setText("本机文件  ·  " + shown.size() + " 个文件");
                 }
             });
             place(column, field, -1, dp(46), 0, 0, 10);
         }
-        TextView empty = label(search ? "没有匹配的文本，可新建文件" : "暂无本地仓库", 15, MUTED, false);
+        TextView empty = label(search ? "没有匹配的文件，可新建或导入" : "暂无本地仓库", 15, MUTED, false);
         empty.setGravity(Gravity.CENTER);
         place(column, empty, -1, 0, 1, 0, 12);
         view.setEmptyView(empty);
@@ -219,13 +222,23 @@ final class BasicEditor {
             } else owner.recreate();
         }));
         String info = reason.isEmpty() ? "" : reason + "\n";
-        TextView note = label(info + "可以直接编辑、保存和导出本机文本。预览和 Git 同步请使用完整模式。", 14, MUTED, false);
+        TextView note = label(info + "可离线编辑和提交。打开仓库后点「Git 同步」拉取或推送代码。", 14, MUTED, false);
         note.setLineSpacing(dp(4), 1);
         note.setPadding(dp(16), dp(12), dp(16), dp(12));
         note.setBackground(fill(TINT, 14));
         place(column, note, -1, -2, 0, 0, 10);
-        place(column, label("我的仓库", 18, INK, true), -1, -2, 0, 3, 18);
+
         request("repositories", json(), json(), data -> {
+            String login = data.optString("login");
+            LinearLayout bar = new LinearLayout(owner);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            place(column, bar, -1, dp(50), 0, 0, 12);
+            TextView heading = label("我的仓库", 18, INK, true);
+            heading.setSingleLine();
+            place(bar, heading, 0, -2, 1, 3, 0);
+            place(bar, button(login.isEmpty() ? "连接 GitHub" : "GitHub 账号", false,
+                    () -> git.account(login)), -2, dp(44), 0, 4, 0);
+            place(bar, button("添加仓库", true, () -> git.add(!login.isEmpty())), -2, dp(44), 0, 6, 0);
             JSONArray repos = data.getJSONArray("repositories");
             List<String> ids = new ArrayList<>(), titles = new ArrayList<>(), notes = new ArrayList<>();
             for (int i = 0; i < repos.length(); i++) {
@@ -236,8 +249,8 @@ final class BasicEditor {
                 notes.add((p.optBoolean("offline") ? "本地仓库" : "GitHub 本地副本") + "  ·  " + p.getString("branch"));
             }
             list(titles, notes, false, i -> { repo = ids.get(i); project = titles.get(i); files(); });
-            Button releases = button("云笺 " + data.getString("version") + "  ·  查看 GitHub 发布记录", false,
-                    () -> AssetClient.external(owner, Hub.LATEST));
+            String version = data.getString("version");
+            Button releases = button("云笺 " + version + "  ·  检查更新", false, () -> git.update(version));
             place(column, releases, -1, dp(46), 0, 0, 12);
         });
     }
@@ -246,14 +259,77 @@ final class BasicEditor {
         request("list", json("repo", repo), json(), result -> {
             List<String> names = new ArrayList<>(), notes = new ArrayList<>();
             JSONArray items = result.getJSONArray("files");
+            List<JSONObject> rows = new ArrayList<>();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject file = items.getJSONObject(i);
-                if (!LocalFiles.textKind(file.optString("kind"))) continue;
+                rows.add(file);
                 names.add(file.getString("path"));
-                notes.add((file.optBoolean("writable") ? "可编辑" : "只读") + "  ·  " + file.getLong("size") + " B");
+                notes.add(description(file));
             }
-            header(1, project, "本机文本  ·  " + names.size() + " 个文件", button("新建", true, this::create));
-            list(names, notes, true, i -> open(names.get(i)));
+            header(1, project, "本机文件  ·  " + names.size() + " 个文件",
+                    button("Git 同步", false, () -> git.sync(repo)), button("添加文件", true, this::addFile));
+            list(names, notes, true, i -> {
+                JSONObject row = rows.get(i);
+                if (LocalFiles.textKind(row.optString("kind"))) open(names.get(i));
+                else preview(row);
+            });
+        });
+    }
+
+    private static String description(JSONObject file) {
+        long n = file.optLong("size");
+        String size = n < 1024 ? n + " B" : n < 1048576 ? String.format(Locale.ROOT, "%.1f KiB", n / 1024.0)
+                : String.format(Locale.ROOT, "%.1f MiB", n / 1048576.0);
+        String kind = file.optString("kind");
+        String info = kind.equals("pdf") ? "PDF" : kind.equals("image") ? "图片" :
+            kind.equals("oversize") ? "大文本" : kind.equals("binary") ? "原文件" :
+            file.optBoolean("writable") ? "可编辑" : "只读";
+        return info + "  ·  " + size;
+    }
+
+    private void addFile() {
+        new AlertDialog.Builder(owner).setTitle("添加文件")
+            .setItems(new String[]{"新建文本文件", "从平板导入文本、图片或 PDF"}, (d, index) -> {
+                if (index == 0) create();
+                else owner.nativeFile(repo, null);
+            }).setNegativeButton("取消", null).show();
+    }
+
+    void imported(String file) {
+        tip("已导入 " + file);
+        if (screen == 1 && !busy) files();
+    }
+
+    private void preview(JSONObject entry) {
+        String name = entry.optString("path"), id = repo;
+        Button export = button("导出原文件", true, () -> owner.nativeFile(id, name));
+        header(2, name, description(entry), export);
+        LinearLayout page = column;
+        boolean raster = entry.optString("kind").equals("image") &&
+                !name.toLowerCase(Locale.ROOT).endsWith(".svg");
+        TextView notice = label(raster ? "正在打开图片…" : name + "\n\n导出原文件后，可使用平板上的其他应用查看副本。",
+                16, MUTED, false);
+        notice.setGravity(Gravity.CENTER);
+        notice.setPadding(dp(20), dp(12), dp(20), dp(12));
+        notice.setBackground(fill(Color.WHITE, 16));
+        place(page, notice, -1, 0, 1, 0, 12);
+        if (!raster) return;
+        executor.execute(() -> {
+            try {
+                Bitmap bitmap = NativeImage.load(desk.files(id).existing(name));
+                owner.runOnUiThread(() -> {
+                    if (owner.isFinishing() || owner.isDestroyed() || column != page) { bitmap.recycle(); return; }
+                    page.removeView(notice);
+                    NativeImage image = new NativeImage(owner, bitmap, name);
+                    image.setBackground(fill(Color.WHITE, 16));
+                    place(page, image, -1, 0, 1, 0, 12);
+                    subtitle.setText(description(entry) + "  ·  双击或双指缩放");
+                });
+            } catch (Exception | LinkageError | OutOfMemoryError e) {
+                owner.runOnUiThread(() -> {
+                    if (column == page) notice.setText("无法预览这张图片，可导出原文件查看。");
+                });
+            }
         });
     }
 

@@ -35,6 +35,7 @@ final class AssetClient extends WebViewClient {
             case "ttf": return "font/ttf";
             case "md": case "txt": return "text/plain";
             case "pdf": return "application/pdf";
+            case "doc": return "application/msword";
             default:
                 String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                 return type != null ? type : "application/octet-stream";
