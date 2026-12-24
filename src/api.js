@@ -116,13 +116,13 @@ document.addEventListener('click', event => {
 }, true)
 export function shortcuts(files,paths) {
   return paths.map(path=>files.find(f=>f.path===path)).filter(Boolean)
-    .map(f=>({...f,title:base(f.path).replace(/\.(md|pdf)$/i,''),badge:typeName(f.path)}))
+    .map(f=>({...f,title:base(f.path).replace(/\.(md|pdf|docx?)$/i,''),badge:typeName(f.path)}))
 }
 export function entryFile(files) {
   return files.find(f=>/^readme(?:\.(md|markdown|txt|rst))?$/i.test(f.path))
     || files.find(f=>f.kind==='md')
     || files.find(f=>f.writable)
-    || files.find(f=>f.kind==='pdf'||f.kind==='image')
+    || files.find(f=>f.kind==='pdf'||f.kind==='image'||f.kind==='word')
     || files[0]
 }
 // Older review notes sometimes include obsolete parent folders. Only resolve

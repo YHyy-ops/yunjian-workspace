@@ -8,9 +8,12 @@ import android.view.*;
 import android.view.inspector.WindowInspector;
 import android.widget.*;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.function.Consumer;
+import java.util.zip.*;
 
 /** Uses the real views of a freshly installed debug build. Not packaged in the application. */
 public final class NativeSmoke extends Instrumentation {
@@ -106,6 +109,64 @@ public final class NativeSmoke extends Instrumentation {
         bitmap.recycle();
     }
 
+    private static void part(ZipOutputStream zip, String name, String xml) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(xml.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+    }
+
+    private static File wordFixture(File tree) throws IOException {
+        File file = new File(tree, "阅读示例.docx");
+        if (!file.createNewFile()) throw new AssertionError("Expected a new Word document");
+        String office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        String rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(file))) {
+            part(zip, "[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'>"
+                    + "<Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>"
+                    + "<Default Extension='png' ContentType='image/png'/><Override PartName='/word/document.xml' "
+                    + "ContentType='application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'/></Types>");
+            part(zip, "_rels/.rels", "<Relationships xmlns='" + rel + "'><Relationship Id='main' Type='"
+                    + office + "/officeDocument' Target='word/document.xml'/></Relationships>");
+            part(zip, "word/_rels/document.xml.rels", "<Relationships xmlns='" + rel + "'><Relationship Id='img' Type='"
+                    + office + "/image' Target='media/sample.png'/></Relationships>");
+            part(zip, "word/document.xml", "<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'"
+                    + " xmlns:r='" + office + "' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>"
+                    + "<w:body><w:p><w:pPr><w:outlineLvl w:val='0'/></w:pPr><w:r><w:t>阅读示例</w:t></w:r></w:p>"
+                    + "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>平板离线阅读</w:t></w:r></w:p>"
+                    + "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格内容</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+                    + "<w:p><w:r><w:drawing><a:blip r:embed='img'/></w:drawing></w:r></w:p></w:body></w:document>");
+            zip.putNextEntry(new ZipEntry("word/media/sample.png"));
+            Files.copy(new File(tree, "sample.png").toPath(), zip);
+            zip.closeEntry();
+        }
+        return file;
+    }
+
+    private void readWord(File tree) throws IOException {
+        File word = wordFixture(tree);
+        byte[] before = Files.readAllBytes(word.toPath());
+        click("随手记");
+        click(word.getName());
+        expect("Word  ·  只读预览");
+        expect("导出原文件");
+        act("selectable Word text", v -> v instanceof TextView && !(v instanceof EditText)
+                && ((TextView)v).isTextSelectable() && text(v).contains("平板离线阅读"), v -> {});
+        expect("表格内容");
+        act("embedded Word picture", v -> v instanceof ImageView && ((ImageView)v).getDrawable() != null, v -> {});
+        runOnMainSync(() -> {
+            for (View window : WindowInspector.getGlobalWindowViews())
+                if (find(window, v -> v instanceof EditText || text(v).equals("保存")) != null)
+                    throw new AssertionError("Word preview must be read only");
+        });
+        click("返回");
+        expect("本机文件  ·  4 个文件");
+        if (!Arrays.equals(before, Files.readAllBytes(word.toPath())))
+            throw new AssertionError("Word preview changed the source file");
+        click("返回");
+        expect("我的仓库");
+        progress("read a Word document, table and picture offline without changing the original");
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -165,6 +226,7 @@ public final class NativeSmoke extends Instrumentation {
             progress("created a local file");
             click("返回");
             expect("我的仓库");
+            readWord(tree);
             click("添加仓库");
             click("新建本地仓库");
             fill("仓库名称", "平板测试");

@@ -75,6 +75,10 @@ public final class TestServer {
             try {
                 Path pdf = Paths.get("build", "test-document.pdf");
                 if (Files.isRegularFile(pdf)) desk.importFile(id("local:随手记"), "sample.pdf", Files.newInputStream(pdf));
+                String welcome = id("local:随手记");
+                desk.importFile(welcome, "观察笔记.docx", new ByteArrayInputStream(DocxReaderTests.sample()));
+                desk.importFile(welcome, "原始记录.DOC", new ByteArrayInputStream(LegacyWordTests.sample()));
+                desk.importFile(welcome, "受损样本.docx", new ByteArrayInputStream(new byte[0]));
                 String line;
                 while ((line = reader.readLine()) != null) {
                     try {
@@ -82,7 +86,12 @@ public final class TestServer {
                         String route = q.getString("route");
                         JSONObject body = q.optJSONObject("body");
                         JSONObject data;
-                        if (route.equals("testOtherDevice")) data = otherDevice(temp, remote);
+                        if (route.equals("testWordImage")) {
+                            JSONObject params = q.getJSONObject("params");
+                            Path path = desk.files(params.getString("repo")).wordFile(params.getString("path"));
+                            byte[] image = DocxReader.image(path,params.getString("entry"));
+                            data = json("image",java.util.Base64.getEncoder().encodeToString(image));
+                        } else if (route.equals("testOtherDevice")) data = otherDevice(temp, remote);
                         else if (route.equals("updateNow")) {
                             require(body.length() == 1, 400, "Only a previously checked version may be selected");
                             data = json("started", desk.takeUpdate(body.getLong("versionCode")).getBoolean("newer"));

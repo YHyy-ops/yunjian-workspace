@@ -1,5 +1,7 @@
 """Exercise the bundled frontend against the real Java workspace using private, synthetic data."""
 import argparse
+import base64
+from urllib.parse import urlsplit, parse_qsl
 import json
 import mimetypes
 from zipfile import ZipFile
@@ -47,6 +49,10 @@ def assets(route):
     url = route.request.url
     if not url.startswith(host + '/'):
         return route.abort()
+    if url.startswith(host+'/api/wordImage?'):
+        params = dict(parse_qsl(urlsplit(url).query))
+        data = json.loads(api('testWordImage', json.dumps({'params': params})))['result']
+        return route.fulfill(body=base64.b64decode(data['image']), content_type='image/png')
     if url.startswith(host+'/api/pdfFile?'):
         return route.fulfill(path=pdf,content_type='application/pdf')
     path = (dist / url[len(host)+1:].split('?')[0]).resolve()
@@ -86,7 +92,7 @@ def exercise(browser):
     shot = lambda name: page.screenshot(path=out/(name+'.png'),animations='disabled')
     def back(): page.evaluate('window.yunjianBack()')
     try:
-        page.goto(host+'/index.html')
+        page.goto(host+'/index.html',timeout=60000)
         btn('打开 随手记').wait_for(timeout=30000)
         page.wait_for_function('window.homeMounted === true')
         page.evaluate('document.fonts.ready')
@@ -105,6 +111,55 @@ def exercise(browser):
             btn('打开 随手记').wait_for()
             page.wait_for_function('window.homeMounted === true')
         btn('打开 随手记').tap()
+        btn('观察笔记.docx').tap(timeout=10000)
+        book = page.get_by_label('Word 阅读区')
+        expect(book).to_contain_text('云笺文档示例')
+        expect(book.locator('table').first).to_be_visible()
+        expect(book.locator('script,iframe,object,a')).to_have_count(0)
+        expect(btn('保存')).to_have_count(0)
+        expect(page.get_by_role('link',name='导出原文件',exact=True)).to_be_visible()
+        expect(page.locator('.word-mode')).to_contain_text('只读')
+        expect(book.locator('img').first).to_have_js_property('complete',True)
+        assert book.locator('img').first.evaluate("im => im.naturalWidth > 0 && im.src.startsWith(location.origin+'/api/wordImage?')")
+        shot('word')
+        btn('查找').tap()
+        search = page.get_by_placeholder('在文中查找')
+        search.fill('记录水面温度与风向')
+        expect(page.locator('.find-line')).to_contain_text('1 / 1')
+        assert page.locator('.word-paper mark.match-now').all_text_contents() == ['记录','水面温度','与风向']
+        search.fill('温度')
+        expect(page.locator('.word-paper mark.match-now')).to_have_text(['温度'])
+        btn('下一个匹配').tap()
+        expect(page.locator('.find-line')).to_contain_text('2 /')
+        btn('关闭查找').tap()
+        expect(page.locator('.word-paper mark')).to_have_count(0)
+        btn('增大字号').tap()
+        expect(page.locator('.size-label')).to_have_text('18 px')
+        btn('减小字号').tap()
+        btn('放大文档插图').first.tap()
+        btn('放大插图').tap()
+        expect(btn('重置插图大小')).to_contain_text('150%')
+        back()
+        expect(page.locator('dialog[open]')).to_have_count(0)
+        btn('打开大纲').tap()
+        expect(page.locator('.outline-row').first).to_be_visible()
+        page.locator('.outline-row').last.tap()
+        btn('文件').tap()
+        for width,height in [(800,1280),(360,740),(1280,800)]:
+            page.set_viewport_size({'width':width,'height':height})
+            expect(book).to_be_visible()
+            assert book.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+            assert page.locator('.status').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+            if width==800: shot('word-portrait')
+        btn('原始记录.DOC').tap()
+        expect(book).to_contain_text('云笺旧版文档')
+        expect(book).not_to_contain_text('HYPERLINK')
+        expect(book).not_to_contain_text('已删除已隐藏')
+        expect(page.locator('.word-mode')).to_contain_text('正文预览')
+        expect(btn('编辑')).to_have_count(0)
+        btn('受损样本.docx').tap()
+        expect(page.locator('.center-state')).to_contain_text('文档为空或不完整')
+        expect(page.get_by_role('link',name='导出原文件',exact=True)).to_be_visible()
         page.locator('button[title="sample.pdf"]').first.tap(timeout=4500)
         btn('下一页').tap()
         btn('提取本页文字').tap()
@@ -272,7 +327,7 @@ def exercise(browser):
         page.locator('.hub-dialog .dialog-actions').get_by_text('关闭',exact=True).tap()
         assert page.evaluate('window.lastUpdate===undefined')
         assert not errors, errors
-        print('PASS:', (str(options.apk) if package else 'dist'), 'in-app update, retry, current version, cancel and restart clone, delete and reclone, isolated draft cleanup, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 5 viewport sizes')
+        print('PASS:', (str(options.apk) if package else 'dist'), 'Word DOCX, DOC, image, search, outline, export fallback, in-app update, retry, current version, cancel and restart clone, delete and reclone, isolated draft cleanup, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 5 viewport sizes')
     except Exception:
         try:
             shot('failure')

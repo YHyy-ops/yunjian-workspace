@@ -1,6 +1,7 @@
 <script setup>
 import {ref,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
-const p=defineProps({html:String, term:String})
+import WordBody from './WordBody.vue'
+const p=defineProps({html:String, term:String, word:Object})
 const emit=defineEmits(['open','move','count','toast'])
 const scroller=ref(),article=ref()
 let points=[], targets=new Map(), marks=[], index=0, observer, frame, lastY=-1
@@ -82,22 +83,60 @@ function click(e){
   else emit('toast','该链接无法打开')
 }
 function clearMarks(){
-  for(const m of marks){
+  const parents=new Set()
+  for(const group of marks)for(const m of group){
     if(m.isConnected){
       const parent=m.parentNode
       m.replaceWith(document.createTextNode(m.textContent))
-      parent.normalize()
+      parents.add(parent)
     }
   }
+  for(const parent of parents)parent.normalize()
   marks=[]
 }
 function selectMatch(direction=0,scroll=true){
   if(!marks.length){emit('count',0,0);return}
-  marks[index]?.classList.remove('match-now')
+  for(const mark of marks[index]||[])mark.classList.remove('match-now')
   index=(index+marks.length+direction)%marks.length
-  marks[index].classList.add('match-now')
-  if(scroll)scrollTo(marks[index])
+  for(const mark of marks[index])mark.classList.add('match-now')
+  if(scroll)scrollTo(marks[index][0])
   emit('count',index+1,marks.length)
+}
+// A Word match may start in regular text and end in another run (e.g. bold).
+// Wrap each piece independently so clearing the marks preserves the formatting.
+function markGroup(nodes,rex){
+  const text=nodes.map(n=>n.nodeValue).join('')
+  const hits=[]
+  for(const hit of text.matchAll(rex)){
+    const group=[]
+    hits.push({start:hit.index,end:hit.index+hit[0].length,group})
+    marks.push(group)
+    if(marks.length===2500)break
+  }
+  let offset=0,i=0
+  for(const node of nodes){
+    if(i>=hits.length)break
+    const stop=offset+node.length
+    if(hits[i].start<stop&&node.length){
+      const frag=document.createDocumentFragment()
+      let start=0
+      while(i<hits.length&&hits[i].start<stop){
+        const hit=hits[i]
+        const a=Math.max(0,hit.start-offset),b=Math.min(node.length,hit.end-offset)
+        if(start<a)frag.append(node.nodeValue.slice(start,a))
+        const mark=document.createElement('mark')
+        mark.textContent=node.nodeValue.slice(a,b)
+        hit.group.push(mark)
+        frag.append(mark)
+        start=b
+        if(hit.end>stop)break
+        i++
+      }
+      if(start<node.length)frag.append(node.nodeValue.slice(start))
+      node.replaceWith(frag)
+    }
+    offset=stop
+  }
 }
 function mark(findFirst=true){
   if(!article.value)return
@@ -106,22 +145,17 @@ function mark(findFirst=true){
   if(p.term){
     const root=article.value
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
-    const nodes=[]
+    const groups=new Map()
     let node
-    while((node=walker.nextNode()))if(!node.parentElement.closest('.katex,.anchor'))nodes.push(node)
+    while((node=walker.nextNode())){
+      if(node.parentElement.closest('.katex,.anchor'))continue
+      const owner=p.word ? node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,td')||node : node
+      if(!groups.has(owner))groups.set(owner,[])
+      groups.get(owner).push(node)
+    }
     const rex=new RegExp(p.term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu')
-    for(const node of nodes){
-      const matches=[...node.nodeValue.matchAll(rex)]
-      if(!matches.length)continue
-      const frag=document.createDocumentFragment()
-      let offset=0
-      for (const m of matches){
-        frag.append(node.nodeValue.slice(offset,m.index))
-        const mark=document.createElement('mark')
-        mark.textContent=m[0];marks.push(mark);frag.append(mark)
-        offset=m.index+m[0].length
-      }
-      frag.append(node.nodeValue.slice(offset));node.replaceWith(frag)
+    for(const nodes of groups.values()){
+      markGroup(nodes,rex)
       if(marks.length>=2500)break
     }
   }
@@ -143,7 +177,10 @@ defineExpose({jump,anchor,follow,scrollLine,measure,selectMatch,
   y:()=>scroller.value?.scrollTop||0,setY:y=>{if(scroller.value)scroller.value.scrollTop=y}})
 </script>
 <template>
-  <div class="reading-view" ref="scroller" tabindex="0" aria-label="文稿阅读区" @scroll.passive="scroll">
-    <article class="paper" ref="article" v-html="html" @click="click" @load.capture="measure" @toggle.capture="measure"></article>
+  <div class="reading-view" ref="scroller" tabindex="0" :aria-label="word?'Word 阅读区':'文稿阅读区'" @scroll.passive="scroll">
+    <article v-if="word" class="paper word-paper" ref="article" @load.capture="measure">
+      <WordBody :doc="word"/>
+    </article>
+    <article v-else class="paper" ref="article" v-html="html" @click="click" @load.capture="measure" @toggle.capture="measure"></article>
   </div>
 </template>

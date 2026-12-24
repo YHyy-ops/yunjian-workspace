@@ -297,7 +297,7 @@ final class BasicEditor {
         String size = n < 1024 ? n + " B" : n < 1048576 ? String.format(Locale.ROOT, "%.1f KiB", n / 1024.0)
                 : String.format(Locale.ROOT, "%.1f MiB", n / 1048576.0);
         String kind = file.optString("kind");
-        String info = kind.equals("pdf") ? "PDF" : kind.equals("image") ? "图片" :
+        String info = kind.equals("word") ? "Word 文档" : kind.equals("pdf") ? "PDF" : kind.equals("image") ? "图片" :
             kind.equals("oversize") ? "大文本" : kind.equals("binary") ? "原文件" :
             file.optBoolean("writable") ? "可编辑" : "只读";
         return info + "  ·  " + size;
@@ -305,7 +305,7 @@ final class BasicEditor {
 
     private void addFile() {
         new AlertDialog.Builder(owner).setTitle("添加文件")
-            .setItems(new String[]{"新建文本文件", "从平板导入文本、图片或 PDF"}, (d, index) -> {
+            .setItems(new String[]{"新建文本文件", "从平板导入文本、图片、PDF 或 Word"}, (d, index) -> {
                 if (index == 0) create();
                 else owner.nativeFile(repo, null);
             }).setNegativeButton("取消", null).show();
@@ -321,14 +321,20 @@ final class BasicEditor {
         Button export = button("导出原文件", true, () -> owner.nativeFile(id, name));
         header(2, name, description(entry), export);
         LinearLayout page = column;
+        boolean word = entry.optString("kind").equals("word");
         boolean raster = entry.optString("kind").equals("image") &&
                 !name.toLowerCase(Locale.ROOT).endsWith(".svg");
-        TextView notice = label(raster ? "正在打开图片…" : name + "\n\n导出原文件后，可使用平板上的其他应用查看副本。",
+        TextView notice = label(word ? "正在读取 Word 文档…" : raster ? "正在打开图片…" :
+                name + "\n\n导出原文件后，可使用平板上的其他应用查看副本。",
                 16, MUTED, false);
         notice.setGravity(Gravity.CENTER);
         notice.setPadding(dp(20), dp(12), dp(20), dp(12));
         notice.setBackground(fill(Color.WHITE, 16));
         place(page, notice, -1, 0, 1, 0, 12);
+        if (word) {
+            previewWord(id, name, page, notice);
+            return;
+        }
         if (!raster) return;
         executor.execute(() -> {
             try {
@@ -344,6 +350,30 @@ final class BasicEditor {
             } catch (Exception | LinkageError | OutOfMemoryError e) {
                 owner.runOnUiThread(() -> {
                     if (column == page) notice.setText("无法预览这张图片，可导出原文件查看。");
+                });
+            }
+        });
+    }
+
+    private void previewWord(String id, String name, LinearLayout page, TextView notice) {
+        executor.execute(() -> {
+            try {
+                JSONObject book = desk.request("word", json("repo", id, "path", name), json());
+                NativeWord reader = new NativeWord(book, owner, executor,
+                        entry -> DocxReader.image(desk.files(id).wordFile(name), entry));
+                owner.runOnUiThread(() -> {
+                    if (owner.isFinishing() || owner.isDestroyed() || column != page) return;
+                    ListView view = reader.view();
+                    view.setBackground(fill(Color.WHITE, 16));
+                    page.removeView(notice);
+                    place(page, view, -1, 0, 1, 0, 12);
+                    subtitle.setText(reader.summary);
+                });
+            } catch (Exception | LinkageError | OutOfMemoryError e) {
+                String reason = e instanceof Problem ? safeError(e) : "无法预览这份 Word 文档。";
+                owner.runOnUiThread(() -> {
+                    if (column == page && !owner.isFinishing() && !owner.isDestroyed())
+                        notice.setText(reason + "\n\n可点「导出原文件」，用其他应用打开副本。");
                 });
             }
         });

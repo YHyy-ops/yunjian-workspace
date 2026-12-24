@@ -23,7 +23,7 @@ python3 tests/ui.py
 
 文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。运行后可查看 `build/screens`。不会调用任何个人账号。
 
-如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.4.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.5.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
 
 如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。加 `--update` 可在实际收到 Git 对象后中止另一次临时克隆、检查目录清理，并核对版本清单。随后按安卓客户端相同的 HTTPS 跳转策略匿名下载已发布的 APK，验证进度、长度和 SHA-256。
 
@@ -39,6 +39,15 @@ ANDROID_SERIAL=emulator-5554 python3 tools/device_tests.py
 python3 tools/build.py
 ANDROID_SERIAL=emulator-5554 python3 tools/native_ui.py
 ```
+
+### Word 离线预览回归测试
+
+`LegacyWord` 按复合文档的活动文本分段表读取 Word 97–2003 主体，跳过域指令和已识别的隐藏、删除片段。`DocxReader` 只读取所需的压缩包条目，使用 SAX 解析文档、样式、编号和图片关系。它不解包到磁盘。两种格式均返回结构化数据，完整模式只渲染文本节点和本机图片，基础模式由安卓原生列表按需排版。
+
+- `python3 tools/build.py --test` 及 `tools/device_tests.py` 运行相同的合成文档测试。覆盖中文与混合编码、普通扇区与小扇区、表格、标题、列表、图片校验、只读保护、损坏输入、外部引用、XML 声明和解压限制。
+- `tests/ui.py` 验证两类文档的只读入口、跨字形查找、字号、横竖屏、插图放大、跳转、损坏文件导出和切换到 PDF。`tests/native/NativeSmoke.java` 在调试版中创建 DOCX，核对文字、表格和内嵌图片，再比较原文档字节。
+- 文件最大 64 MiB。DOCX 主体 XML 最大 16 MiB，结构化正文约 3 MiB，最多 32 张嵌入式位图，合计 32 MiB，每张最大 6 MiB 和 1200 万像素。DOC 主体上限为 100 万个 UTF-16 码元，预览数据不超过 3 MiB。文档解析旨在阅读正文，不适用于精确分页、审阅全部修订或判断文件中是否包含隐藏信息。
+- 请使用合成数据制作示例和截图。真实私有文档不得加入测试夹具、APK 或发布目录。
 
 ### 应用内更新和仓库清理回归测试
 

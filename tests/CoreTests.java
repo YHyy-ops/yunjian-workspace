@@ -11,7 +11,7 @@ import org.json.*;
 /** Two independent tablets and a bare file remote. No credentials, network access, or existing projects. */
 public final class CoreTests {
     private static int count;
-    private static Path base;
+    static Path base;
     private static final String DEST = "sample/notes";
     private static final GitOps.Host HOST = new GitOps.Host() {
         public String origin(String full) { return base.resolve("origin.git").toUri().toString(); }
@@ -119,6 +119,49 @@ public final class CoreTests {
         f.importFile("report.pdf", new ByteArrayInputStream(sample));
         check(Arrays.equals(sample, Files.readAllBytes(f.existing("report.pdf"))), "streaming import");
         reject(() -> f.importFile("report.pdf", new ByteArrayInputStream(new byte[0])), 409, "duplicate import rejected");
+    }
+
+    static void wordTests() throws Exception {
+        LegacyWordTests.run();
+        DocxReaderTests.run();
+        Workbench desk = new Workbench(base.resolve("word").toFile(), new Hub(null), "1.0.5", 10005);
+        try {
+            String repo = id("local:随手记");
+            LocalFiles files = desk.files(repo);
+            for (String type : Arrays.asList("doc", "docx")) {
+                byte[] bytes = type.equals("doc") ? LegacyWordTests.sample() : DocxReaderTests.sample();
+                String path = "Word 中文测试." + type.toUpperCase(Locale.ROOT);
+                JSONObject imported = desk.importFile(repo, path, new ByteArrayInputStream(bytes));
+                check(imported.getString("kind").equals("word") && !imported.getBoolean("writable"),
+                        "read-only Word import " + type);
+                JSONObject q = json("repo",repo,"path",path);
+                JSONObject book = desk.request("word", q, json());
+                check(book.getString("format").equals(type) && book.getJSONArray("blocks").length() > 0,
+                        "preview Word from repository " + type);
+                reject(() -> desk.request("text", q, json()),415,"Word cannot open as code");
+                reject(() -> desk.request("save", q,json("path",path,"text","")),415,"reject Word overwrite");
+                reject(() -> desk.importFile(repo, path, new ByteArrayInputStream(bytes)),409,"Word name collision");
+                check(Arrays.equals(Files.readAllBytes(files.existing(path)),bytes)
+                        && files.history(path,"").getJSONArray("entries").length() == 0,
+                        "preview leaves Word bytes and history untouched");
+            }
+            reject(() -> files.word("README.md"),415,"Word path extension guard");
+            reject(() -> files.word("../wrong.docx"),400,"Word traversal guard");
+            Path other = files.tree.resolve("link.doc");
+            Files.createSymbolicLink(other,files.existing("README.md"));
+            reject(() -> files.word("link.doc"),400,"Word link guard");
+            write(files.resolve("empty.docx"), new byte[0]);
+            reject(() -> files.word("empty.docx"),415,"Word empty file");
+            write(files.resolve("lfs.docx"), ("version https://git-lfs.github.com/spec/v1\noid sha256:"+
+                    sha(new byte[0])+"\nsize 300\n").getBytes(UTF8));
+            reject(() -> files.word("lfs.docx"),415,"Word LFS pointer");
+            write(files.resolve("renamed.doc"), DocxReaderTests.sample());
+            check("docx".equals(files.word("renamed.doc").optString("format")),"Word extension mismatch");
+            try (RandomAccessFile huge = new RandomAccessFile(files.resolve("huge.docx").toFile(), "rw")) {
+                huge.setLength(LocalFiles.IMPORT_LIMIT+1L);
+            }
+            reject(() -> files.word("huge.docx"),413,"Word preview has a size limit");
+        } finally { desk.stop(); }
     }
 
     static void gitTests() throws Exception {
@@ -478,6 +521,7 @@ public final class CoreTests {
             errorTests();
             startupTests();
             localTests();
+            wordTests();
             gitTests();
             cancellationTests();
             updateDownloadTests();

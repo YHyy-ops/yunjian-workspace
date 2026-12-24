@@ -81,6 +81,10 @@ button:focus-visible,a:focus-visible,select:focus-visible{outline-color:#7382ed}
 .format-tag.pdf{background:#ffac9c16;color:#ffb5ad}
 .sidebar .file-md,.tree-row .tree-file.file-md{color:#9fafef}
 .sidebar .selected .file-md{color:#d3dbff}
+.file-word{color:#3565c9}
+.sidebar .file-word,[data-theme=dark] .file-word{color:#90bcff}
+.word-mode{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--deep)}
+@media(max-width:400px){.word-mode svg{display:none}.word-mode{font-size:11px}}
 .sidebar .file-pdf{color:#ffa69f}
 .sidebar .file-notes{color:#ffc374}
 .sidebar .file-image{color:#ceb1ff}

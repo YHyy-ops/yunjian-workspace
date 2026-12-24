@@ -338,6 +338,7 @@ final class Workbench {
             case "removeLocal": return removeLocal(id, project, data);
             case "list": return json("branch", project.getString("branch"), "files", local.list());
             case "text": return local.text(params.getString("path"));
+            case "word": return local.word(params.getString("path"));
             case "create": case "save":
                 invalidateRemoval(id);
                 return local.save(data, route.equals("create"));

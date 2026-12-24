@@ -36,6 +36,7 @@ final class AssetClient extends WebViewClient {
             case "md": case "txt": return "text/plain";
             case "pdf": return "application/pdf";
             case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
             default:
                 String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                 return type != null ? type : "application/octet-stream";
@@ -65,16 +66,27 @@ final class AssetClient extends WebViewClient {
                 String file = url.getQueryParameter("path");
                 String id = url.getQueryParameter("repo");
                 if (id == null || file == null) return denied();
-                String kind = LocalFiles.kind(file);
-                boolean pdf = path.equals("/api/pdfFile") && kind.equals("pdf");
-                if (!pdf && !(path.equals("/api/image") && kind.equals("image"))) return denied();
-                Path p = workbench.files(id).existing(file);
-                long length = Files.size(p);
-                if (length > LocalFiles.IMPORT_LIMIT) return denied();
-                headers.put("Content-Length", String.valueOf(length));
                 headers.put("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
-                type = mime(file);
-                stream = Files.newInputStream(p);
+                if (path.equals("/api/wordImage")) {
+                    String entry = url.getQueryParameter("entry");
+                    if (entry == null) return denied();
+                    Path doc = workbench.files(id).wordFile(file);
+                    byte[] image = DocxReader.image(doc, entry);
+                    type = mime(entry);
+                    if (!type.matches("image/(png|jpeg|gif|webp)")) return denied();
+                    headers.put("Content-Length", String.valueOf(image.length));
+                    stream = new ByteArrayInputStream(image);
+                } else {
+                    String kind = LocalFiles.kind(file);
+                    boolean pdf = path.equals("/api/pdfFile") && kind.equals("pdf");
+                    if (!pdf && !(path.equals("/api/image") && kind.equals("image"))) return denied();
+                    Path p = workbench.files(id).existing(file);
+                    long length = Files.size(p);
+                    if (length > LocalFiles.IMPORT_LIMIT) return denied();
+                    headers.put("Content-Length", String.valueOf(length));
+                    type = mime(file);
+                    stream = Files.newInputStream(p);
+                }
             } else {
                 String asset = path.substring(1);
                 if (!asset.matches("[a-zA-Z0-9_./+-]+")) return denied();

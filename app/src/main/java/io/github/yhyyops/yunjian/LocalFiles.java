@@ -57,6 +57,7 @@ final class LocalFiles {
         String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";
         if (ext.equals("md") || ext.equals("markdown")) return "md";
         if (ext.equals("pdf")) return "pdf";
+        if (ext.equals("doc") || ext.equals("docx")) return "word";
         if (ext.matches("jpg|jpeg|png|gif|webp|svg")) return "image";
         if ((!ext.isEmpty() && !ext.contains(" ") && TEXT.contains(" " + ext + " "))
                 || (!name.contains(" ") && NAMES.contains(" " + name + " ")) || DOTS.contains(name)) return "text";
@@ -113,6 +114,50 @@ final class LocalFiles {
         require(textKind(kind(file)), 415, "此文件不是可编辑的文本");
         byte[] data = read(path);
         return meta(file, path).put("version", sha(data)).put("text", decoded(data));
+    }
+
+    Path wordFile(String name) throws IOException {
+        require("word".equals(kind(name)), 415, "请选择 .doc 或 .docx 文档");
+        Path path = existing(name);
+        require(Files.size(path) <= IMPORT_LIMIT, 413, "Word 文件超过 64 MB，请导出原文件后阅读");
+        return path;
+    }
+
+    JSONObject word(String name) throws Exception {
+        Path file = wordFile(name);
+        // A WPS or Word file saved with the wrong extension can still be a valid document.
+        byte[] header = new byte[64];
+        try (DataInputStream in = new DataInputStream(Files.newInputStream(file))) {
+            in.readFully(header);
+        } catch (EOFException e) {
+            throw new Problem(415, "文档为空或不完整，请核对原文件");
+        }
+        if (new String(header, UTF8).startsWith("version https://git-lfs.github.com/spec/"))
+            throw new Problem(415, "这是 Git LFS 文件指针，仓库中没有下载到 Word 正文");
+        try {
+            if (header[0] == 'P' && header[1] == 'K') return DocxReader.read(file).put("format", "docx");
+            require((header[0] & 255) == 0xd0 && (header[1] & 255) == 0xcf, 415,
+                    "无法识别这种 Word 格式，请用 Word 或 WPS 另存为 .docx 后再试");
+            String text = LegacyWord.read(file);
+            JSONArray blocks = new JSONArray();
+            int start = 0;
+            for (int i = 0; i <= text.length(); i++) {
+                if (i != text.length() && text.charAt(i) != '\n') continue;
+                if (i > start) {
+                    require(blocks.length() < 15000, 413, "文档段落过多，请导出原文件后阅读");
+                    blocks.put(json("text", text.substring(start, i)));
+                }
+                start = i + 1;
+            }
+            require(blocks.length() > 0, 415, "没有可预览的正文，请导出原文件后阅读");
+            JSONObject result = json("format", "doc", "blocks", blocks);
+            require(result.toString().getBytes(UTF8).length <= 3 * 1024 * 1024, 413,
+                    "Word 正文过长，请导出原文件后阅读");
+            return result;
+        } catch (Problem p) { throw p; }
+        catch (Exception malformed) {
+            throw new Problem(415, "无法读取 Word 文档，请确认文件完整且未加密");
+        }
     }
 
     private Path snapshots(String file) { return history.resolve(sha(file.getBytes(UTF8))); }
@@ -173,7 +218,7 @@ final class LocalFiles {
     }
 
     JSONObject importFile(String name, InputStream source) throws Exception {
-        require(!name.contains("/") && !"binary".equals(kind(name)) && !name.startsWith("."), 415, "请选择文本文件、图片或 PDF");
+        require(!name.contains("/") && !"binary".equals(kind(name)) && !name.startsWith("."), 415, "请选择文本、Word、图片或 PDF 文件");
         Path path = resolve(name);
         require(!Files.exists(path), 409, "同名文件已存在，请重命名后再导入");
         if (textKind(kind(name))) {
@@ -181,7 +226,7 @@ final class LocalFiles {
             decoded(b);
             write(path, b);
         } else {
-            // Keep large PDFs and images off the app's Java heap.
+            // Keep large documents and images off the app's Java heap.
             Path temp = Files.createTempFile(tree, ".yj-import-", ".tmp");
             try {
                 try (FileOutputStream output = new FileOutputStream(temp.toFile())) {
@@ -189,7 +234,7 @@ final class LocalFiles {
                     int total = 0;
                     for (int n; (n = source.read(buffer)) != -1;) {
                         total += n;
-                        require(total <= IMPORT_LIMIT, 413, "图片或 PDF 超过 64 MB");
+                        require(total <= IMPORT_LIMIT, 413, "导入的文件超过 64 MB");
                         output.write(buffer, 0, n);
                     }
                     output.getFD().sync();

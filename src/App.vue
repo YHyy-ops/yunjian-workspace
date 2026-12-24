@@ -59,6 +59,7 @@ const files=shallowRef([]), branch=ref(''), doc=shallowRef(null), text=ref(''), 
 const connected=ref(true), busy=ref(false), refreshing=ref(false), saving=ref(false), changed=ref(false)
 const path=computed(()=>doc.value?.path || ''), kind=computed(()=>doc.value?.kind)
 const hasText=computed(()=>['md','text'].includes(kind.value)), markdown=computed(()=>kind.value==='md')
+const word=computed(()=>kind.value==='word')
 const canWrite=computed(()=>doc.value?.writable)
 const dirty=computed(()=>hasText.value && text.value!==doc.value.text)
 const dimensions=computed(()=>new Map(files.value.filter(f=>f.width).map(f=>[f.path,f])))
@@ -89,7 +90,11 @@ const modes=[['read','阅读',Eye],['split','分栏',Columns2],['edit','编辑',
 const docReload=ref(0), wasEditing=ref(false)
 const previous=ref([]),next=ref([]),currentLine=ref(1),pdfPage=ref(1),pdfOutline=shallowRef([]),imgZoom=ref(1),imgError=ref(false)
 const rendered=shallowRef({html:'',headings:[]})
-const headings=computed(()=>kind.value==='pdf'?pdfOutline.value:rendered.value.headings)
+const headings=computed(()=>{
+  if(kind.value==='pdf')return pdfOutline.value
+  if(!word.value)return rendered.value.headings
+  return doc.value.blocks.flatMap((b,i)=>b.level&&b.text?[{title:b.text,line:i+1,level:b.level}]:[])
+})
 const active=computed(()=>{
   let i=-1
   headings.value.forEach((h,j)=>{if(kind.value==='pdf'?h.page<=pdfPage.value:h.line<=currentLine.value)i=j})
@@ -353,7 +358,7 @@ async function openDoc(target,nav='new',discard=false){
   if(nav!=='replace' && path.value===at){
     trail(nav)
     if(item.kind==='pdf')pdf.value?.go(target.page)
-    else if(hasText.value){
+    else if(hasText.value||word.value){
       await changeMode(target.mode||'read')
       goto(target.line||1)
       if(target.y!=null && mode.value!=='edit')reader.value?.setY(target.y)
@@ -366,7 +371,13 @@ async function openDoc(target,nav='new',discard=false){
   try{
     let firstText=item.kind==='md'||item.kind==='text'
     let data=item
-    if(firstText){
+    if(item.kind==='word'){
+      try{data={...item,...await api('word',{path:at})}}
+      catch(e){
+        if(![413,415].includes(e.status))throw e
+        data={...item,kind:'binary',writable:false,reason:message(e)}
+      }
+    }else if(firstText){
       try{data=await api('text',{path:at})}
       catch(e){
         if(![413,415].includes(e.status))throw e
@@ -402,8 +413,8 @@ async function openDoc(target,nav='new',discard=false){
     document.title=base(at)+' · '+props.project.name+' · 云笺 Workspace'
     setupError.value=''
     await nextTick()
-    if(target.anchor && data.kind==='md')await openAnchor(target.anchor)
-    else if(firstText){
+    if(target.anchor && (data.kind==='md'||word.value))await openAnchor(target.anchor)
+    else if(firstText||word.value){
       goto(line)
       if(target.y!=null && mode.value!=='edit')reader.value?.setY(target.y)
     }
@@ -541,7 +552,7 @@ function keys(e){
   switch(e.key.toLowerCase()){
     case 'k': e.preventDefault();sideTab('search');break
     case 's': e.preventDefault();save();break
-    case 'f': if(canWrite.value){e.preventDefault();openFind()}break
+    case 'f': if(canWrite.value||word.value){e.preventDefault();openFind()}break
   }
 }
 function outside(e){if(!moreButton.value?.contains(e.target))more.value=false}
@@ -648,9 +659,9 @@ onBeforeUnmount(()=>{
           <div class="menu-info" v-if="doc"><strong>{{base(path)}}</strong><small>{{size(doc.size)}} · {{date(doc.modified)}}</small></div>
           <button @click="openGit"><ArrowDownUp/>Git 同步与提交</button>
           <button v-if="doc" @click="pin"><PinOff v-if="pinned.includes(path)"/><Pin v-else/>{{pinned.includes(path)?'从快捷访问移除':'加入快捷访问'}}</button>
-          <button v-if="canWrite" @click="openFind"><Search/>在文中查找<kbd>⌘ F</kbd></button>
+          <button v-if="canWrite||word" @click="openFind"><Search/>在文中查找<kbd>⌘ F</kbd></button>
           <button v-if="paired" @click="go(paired.path)"><FileIcon :file="paired"/>{{markdown?'查看配套 PDF':'打开 Markdown 原稿'}}</button>
-          <button @click="sideTab('showOutline')" v-if="markdown||kind==='pdf'"><ListTree/>查看大纲</button>
+          <button @click="sideTab('showOutline')" v-if="markdown||kind==='pdf'||(word&&headings.length)"><ListTree/>查看大纲</button>
           <button v-if="doc" @click="more=false;toggleFocus()"><component :is="focused?Minimize:Maximize"/>{{focused?'退出专注模式':'专注模式'}}</button>
           <hr v-if="doc">
           <button v-if="doc" @click="reload(false)"><RotateCw/>重新加载本机文件</button>
@@ -681,7 +692,7 @@ onBeforeUnmount(()=>{
       <button class="icon" @click="closeFind" aria-label="关闭查找"><X/></button>
     </div>
     <template v-if="doc">
-      <template v-if="hasText">
+      <template v-if="hasText||word">
         <div class="edit-bar" :class="{coding:!markdown}" v-if="mode!=='read'&&canWrite">
           <div class="edit-tools">
             <template v-for="[key,title,icon] of actions" :key="key">
@@ -701,22 +712,24 @@ onBeforeUnmount(()=>{
         <div :class="['panes',mode]" :key="path+'|'+docReload" :inert="busy ? '' : undefined">
           <Editor v-if="canWrite && (mode!=='read'||wasEditing)" v-show="mode!=='read'" ref="editor" :initial="text" :path="path" :markdown="markdown"
             @edit="edit" @save="save" @find="openFind" @move="move('editor',$event)"/>
-          <div v-else-if="!canWrite" class="reading-view"><pre class="plain-text">{{text}}</pre></div>
-          <Reader v-if="markdown" v-show="mode!=='edit'" ref="reader" :html="rendered.html" :term="mode==='edit'?'':timedTerm"
+          <div v-else-if="!canWrite&&!word" class="reading-view"><pre class="plain-text">{{text}}</pre></div>
+          <Reader v-if="markdown||word" :word="word?doc:undefined" v-show="mode!=='edit'" ref="reader" :html="rendered.html" :term="mode==='edit'?'':timedTerm"
             @open="followLink" @move="move('reader',$event)" @count="results" @toast="alertUser"/>
         </div>
         <footer class="status">
-          <div class="save-state" :class="{pending:dirty||!connected}">
+          <div v-if="word" class="word-mode"><Eye :size="16"/>{{doc.format==='doc'?'DOC · 正文预览':'DOCX · 只读'}}</div>
+          <div v-else class="save-state" :class="{pending:dirty||!connected}">
             <CloudOff v-if="!connected"/><CloudUpload v-else-if="dirty"/><CloudCheck v-else/>
             <span>{{!connected?'读取失败':saving?'正在保存…':dirty?'未保存':canWrite?'已保存到本机':'只读'}}</span>
           </div>
           <span class="sep stats-line"></span>
-          <span v-if="!markdown" class="stats">{{text.split('\n').length}} 行</span>
+          <span v-if="word" class="stats">{{doc.limited?'部分内容未显示，可导出原文件':'本机阅读'}}</span>
+          <span v-else-if="!markdown" class="stats">{{text.split('\n').length}} 行</span>
           <span v-else class="stats" title="按原稿中的汉字及英文单词估算，含标记和参考文献">约 {{wordCount}} 字</span>
           <button class="footer-link paired" v-if="paired" @click="go(paired.path)" :title="paired.path"><FileIcon :file="paired" :size="16"/>查看 PDF</button>
           <div class="grow"></div>
-          <button class="icon" v-if="markdown" @click="sideTab('showOutline')" aria-label="打开大纲" title="打开大纲"><ListTree/></button>
-          <button class="icon" v-if="canWrite" @click="openFind" aria-label="查找" title="查找 (⌘/Ctrl F)"><Search/></button>
+          <button class="icon" v-if="markdown||(word&&headings.length)" @click="sideTab('showOutline')" aria-label="打开大纲" title="打开大纲"><ListTree/></button>
+          <button class="icon" v-if="canWrite||word" @click="openFind" aria-label="查找" title="查找 (⌘/Ctrl F)"><Search/></button>
           <span class="sep"></span>
           <div class="font-size">
             <button class="icon" @click="adjust(-1)" :disabled="fontSize<=15" aria-label="减小字号"><Minus/></button>
@@ -831,6 +844,8 @@ onBeforeUnmount(()=>{
         <div class="help-body">
           <h3>查看与写作</h3>
           <p>轻点文件名定位文件。用大纲跳到章节，点正文中的插图可放大，点文献页码可打开原文。横屏使用分栏，左边写 Markdown，右边看排版。</p>
+          <h3>阅读 Word</h3>
+          <p>点 .docx 或 .doc 即可在本机阅读和查找正文。旧版 .doc 仅展示正文，.docx 支持常用标题、表格和内嵌图片。需要查看原始分页、复杂公式或批注时，请导出原文件并用 Word 或 WPS 打开。</p>
           <h3>编辑代码</h3>
           <p>点源文件直接编辑。上方工具栏可以缩进选中行、插入括号或引号，向左滑动还能找到更多常用符号。文本需为 UTF-8，最大 2 MB。</p>
           <h3>保存与备份</h3>
