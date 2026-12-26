@@ -31,6 +31,7 @@ final class BasicEditor {
     private String repo, project, path, revision, original;
     private boolean busy;
     private int screen;
+    private Place restoring;
     private interface Accept { void show(JSONObject result) throws Exception; }
 
     BasicEditor(MainActivity activity, Workbench workbench, Executor pool, FrameLayout frame, String why) {
@@ -92,6 +93,7 @@ final class BasicEditor {
     private void header(int level, String title, String detail, Button... actions) {
         dismissKeyboard();
         screen = level;
+        if (level != 0) restoring = null;
         editor = null;
         original = null;
         frame.removeAllViews();
@@ -138,11 +140,12 @@ final class BasicEditor {
                     if (owner.isFinishing() || owner.isDestroyed()) return;
                     busy = false;
                     try { success.show(r); }
-                    catch (Exception e) { tip(safeError(e)); }
+                    catch (Exception e) { restoring = null; tip(safeError(e)); }
                 });
             } catch (Exception | LinkageError e) {
                 owner.runOnUiThread(() -> {
                     busy = false;
+                    restoring = null;
                     if (!owner.isFinishing() && !owner.isDestroyed()) tip(safeError(e));
                 });
             }
@@ -237,12 +240,13 @@ final class BasicEditor {
     // Android state Bundle, hold a reference to the old Activity, or retain
     // dialog contents (especially credentials and unconfirmed operations).
     static final class Place {
-        final String id, file, revision, draft;
+        final String id, file, revision, draft, reason;
         final boolean sync;
         final int start, end, y;
 
         Place(BasicEditor from) {
             id = from.repo;
+            reason = from.reason;
             sync = from.screen == 1 && from.git.reviewing();
             EditText view = from.editor;
             file = view == null ? null : from.path;
@@ -254,11 +258,16 @@ final class BasicEditor {
         }
     }
 
-    Place retain() { return screen == 0 || repo == null ? null : new Place(this); }
+    Place retain() {
+        // Another configuration change can arrive during the async file read.
+        if (restoring != null) return restoring;
+        return screen == 0 || repo == null ? null : new Place(this);
+    }
 
     void home() { start(null); }
 
     void start(Place previous) {
+        restoring = previous;
         header(0, "云笺 Workspace", "基础编辑器  ·  本机仓库", button("完整模式", true, owner::retryFullMode));
         String info = reason.isEmpty() ? "" : reason + "\n";
         TextView note = label(info + "可离线编辑和提交。打开仓库后点「Git 同步」拉取或推送代码。", 14, MUTED, false);
@@ -292,12 +301,14 @@ final class BasicEditor {
             String version = data.getString("version");
             Button releases = button("云笺 " + version + "  ·  检查更新", false, () -> git.update(version));
             place(column, releases, -1, dp(46), 0, 0, 12);
-            if (data.optJSONObject("download") != null) git.resumeDownload(data.getJSONObject("download"));
-            else if (previous != null && ids.contains(previous.id)) {
+            if (previous != null && ids.contains(previous.id)) {
                 repo = previous.id;
                 project = titles.get(ids.indexOf(repo));
                 if (previous.file == null) files(previous.sync);
                 else open(previous.file, previous);
+            } else {
+                restoring = null;
+                if (data.optJSONObject("download") != null) git.resumeDownload(data.getJSONObject("download"));
             }
         });
     }

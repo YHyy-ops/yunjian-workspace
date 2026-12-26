@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
     private Transfer pending;
     private boolean ready, darkTheme, resumed;
     private BasicEditor basic;
+    private BasicEditor.Place pendingPlace;
     private StartupGuard startup;
     private Button alternate;
     private BayView launch;
@@ -57,6 +58,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Android clears the non-configuration instance in performResume.
+        // Capture it before scheduling any work, even on a warm start.
+        Object previous = getLastNonConfigurationInstance();
+        if (previous instanceof BasicEditor.Place) pendingPlace = (BasicEditor.Place)previous;
+        boolean nativeStart = this instanceof QuickEditActivity || pendingPlace != null;
         container = new FrameLayout(this);
         container.setBackgroundColor(0xfff3f8fd);
         setContentView(container);
@@ -86,11 +92,11 @@ public class MainActivity extends Activity {
                             info.versionName, info.getLongVersionCode());
                 }
                 startup = new StartupGuard(getNoBackupFilesDir());
-                StartupGuard.Mode mode = startup.begin(this instanceof QuickEditActivity);
+                StartupGuard.Mode mode = startup.begin(nativeStart);
                 runOnUiThread(() -> {
                     if (gone()) return;
                     switch (mode) {
-                        case SHORTCUT: basic(""); break;
+                        case SHORTCUT: basic(pendingPlace == null ? "" : pendingPlace.reason); break;
                         case RECOVERY:
                             basic("上次完整模式启动中断，已打开基础编辑器。可在更新系统 WebView 后点「完整模式」重试。");
                             break;
@@ -168,8 +174,8 @@ public class MainActivity extends Activity {
         closeWeb();
         theme(false);
         basic = new BasicEditor(this, workbench, requests, container, message);
-        Object previous = getLastNonConfigurationInstance();
-        basic.start(previous instanceof BasicEditor.Place ? (BasicEditor.Place)previous : null);
+        basic.start(pendingPlace);
+        pendingPlace = null;
     }
 
     void failed(String message) {
@@ -282,7 +288,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() { super.onResume(); resumed = true; if (web != null) web.onResume(); }
     @Override public Object onRetainNonConfigurationInstance() {
-        return basic == null ? null : basic.retain();
+        return basic == null ? pendingPlace : basic.retain();
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
