@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.5",
-  "versionCode": 10005,
-  "apk": "Yunjian-Workspace-1.0.5.apk",
-  "sha256": "3031e8dae45c6a2c6fca9896af11acd29fc67b01faf480ccd99095a16196c6b8",
-  "bytes": 5173093,
+  "versionName": "1.1.0",
+  "versionCode": 10100,
+  "apk": "Yunjian-Workspace-1.1.0.apk",
+  "sha256": "b9decd1027c19fbb064a9aae653d83dc897998811f838584dd4c095abc0d0500",
+  "bytes": 5746416,
   "repositoryDownload": true
 }

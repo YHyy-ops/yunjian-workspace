@@ -2,11 +2,11 @@
 
 面向 Android 平板的本地编辑器和 Git 工作台。把仓库下载到平板，断网时也能阅读、编辑和提交。重新联网后，可以在应用里核对差异、拉取更新和推送到 GitHub。
 
-[下载 Android 安装包 · 1.0.5](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.0.5.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
+[下载 Android 安装包 · 1.1.0](https://github.com/YHyy-ops/yunjian-workspace/raw/refs/heads/main/downloads/Yunjian-Workspace-1.1.0.apk) · [所有版本](https://github.com/YHyy-ops/yunjian-workspace/releases) · [编译与发布](docs/BUILD.md) · [第三方许可](THIRD_PARTY_LICENSES.txt)
 
 ## 1.1.0 实体书架
 
-当前源码为 **1.1.0**。上方下载链接和应用内更新以[稳定版清单](updates/stable.json)为准。下图用示例仓库演示完整模式。已有仓库会直接出现在书架上，封面、收藏和背景只保存在本机。
+已安装 1.0.4 或 1.0.5 的用户，可以在应用首页点「检查更新」升级到 **1.1.0**。请保留原应用和数据。下图用示例仓库演示完整模式。已有仓库会直接出现在书架上，封面、收藏和背景只保存在本机。
 
 ![云笺的实体书架，已选中示例仓库「海岸慢车」](docs/home.png)
 
