@@ -17,6 +17,10 @@ import android.webkit.*;
 import android.widget.*;
 import java.io.*;
 import java.nio.file.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.*;
 import org.json.*;
 
@@ -34,6 +38,22 @@ public class MainActivity extends Activity {
     private Button alternate;
     private BayView launch;
     private AccessDialog access;
+    // Dialogs have independent windows. A theme overlay can replace an Activity
+    // even when it handles orientation, keyboard and screen size itself.
+    private final Set<Dialog> windows = Collections.newSetFromMap(new WeakHashMap<>());
+
+    <D extends Dialog> D own(D window) {
+        window.setOwnerActivity(this);
+        windows.add(window);
+        return window;
+    }
+
+    AlertDialog.Builder alert(String title) {
+        return new AlertDialog.Builder(this) {
+            @Override public AlertDialog create() { return own(super.create()); }
+        }.setTitle(title);
+    }
+
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -148,7 +168,8 @@ public class MainActivity extends Activity {
         closeWeb();
         theme(false);
         basic = new BasicEditor(this, workbench, requests, container, message);
-        basic.home();
+        Object previous = getLastNonConfigurationInstance();
+        basic.start(previous instanceof BasicEditor.Place ? (BasicEditor.Place)previous : null);
     }
 
     void failed(String message) {
@@ -260,12 +281,20 @@ public class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onResume() { super.onResume(); resumed = true; if (web != null) web.onResume(); }
+    @Override public Object onRetainNonConfigurationInstance() {
+        return basic == null ? null : basic.retain();
+    }
+
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
-        if (access != null) access.resize();
+        for (Dialog d : new ArrayList<>(windows))
+            if (d instanceof BayDialog && d.isShowing()) ((BayDialog)d).resize();
     }
     @Override protected void onDestroy() {
-        if (access != null) access.dismiss();
+        for (Dialog d : new ArrayList<>(windows))
+            if (d.isShowing()) d.dismiss();
+        windows.clear();
+        access = null;
         if (web != null) {
             web.removeJavascriptInterface("Yunjian");
             container.removeView(web);
@@ -447,7 +476,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已导出 " + t.name, Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this).setTitle("已导出文件")
+        alert("已导出文件")
             .setMessage(t.name + "\n\n可用其他应用打开这份副本。在外部修改副本不会更改仓库原文件。")
             .setNegativeButton("完成", null).setPositiveButton("打开副本", (d, w) -> {
                 Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)

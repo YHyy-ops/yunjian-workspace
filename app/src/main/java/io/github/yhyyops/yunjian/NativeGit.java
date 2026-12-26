@@ -3,6 +3,7 @@ package io.github.yhyyops.yunjian;
 import static io.github.yhyyops.yunjian.Support.*;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -34,25 +35,36 @@ final class NativeGit {
 
     private int dp(int n) { return Math.round(n * owner.getResources().getDisplayMetrics().density); }
     private boolean closed() { return owner.isFinishing() || owner.isDestroyed(); }
-    private AlertDialog.Builder dialog(String title) { return new AlertDialog.Builder(owner).setTitle(title); }
+    private AlertDialog.Builder dialog(String title) { return owner.alert(title); }
+    private java.lang.ref.WeakReference<Dialog> review = new java.lang.ref.WeakReference<>(null);
+    boolean reviewing() {
+        Dialog d = review.get();
+        return d != null && d.isShowing();
+    }
     private void toast(String msg) { Toast.makeText(owner, msg, Toast.LENGTH_LONG).show(); }
     private void error(Throwable e) {
         dialog("操作未完成").setMessage(safeError(e)).setPositiveButton("知道了", null).show();
     }
 
-    private AlertDialog busy(String label) {
-        return dialog(label).setMessage("请稍候…").setCancelable(false).show();
-    }
-
-    private void run(String label, Callable<JSONObject> task, Accept accept) {
-        perform(busy(label), task, (progress, data) -> {
+    private Dialog run(String label, Callable<JSONObject> task, Accept accept) {
+        BayDialog busy = new BayDialog(owner, "云笺 Workspace", label);
+        busy.setCancelable(false);
+        if (BayView.motion(owner)) {
+            ProgressBar bar = new ProgressBar(owner, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setIndeterminate(true);
+            bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BayDialog.BLUE));
+            busy.place(bar, 0);
+        } else busy.place(busy.text("请稍候…", 14, BayDialog.SUB, false), 0);
+        busy.show();
+        perform(busy, task, (progress, data) -> {
             progress.dismiss();
             accept.show(data);
         });
+        return busy;
     }
 
-    private interface Step { void show(AlertDialog progress, JSONObject data) throws Exception; }
-    private void perform(AlertDialog progress, Callable<JSONObject> task, Step step) {
+    private interface Step<D extends Dialog> { void show(D progress, JSONObject data) throws Exception; }
+    private <D extends Dialog> void perform(D progress, Callable<JSONObject> task, Step<D> step) {
         if (closed()) return;
         executor.execute(() -> {
             try {
@@ -254,7 +266,8 @@ final class NativeGit {
     }
 
     private void command(String repo, String title, Callable<JSONObject> request, Accept success) {
-        run(title, () -> desk.request("git", json("repo", repo), request.call()).getJSONObject("result"), success);
+        Dialog progress = run(title, () -> desk.request("git", json("repo", repo), request.call()).getJSONObject("result"), success);
+        review = new java.lang.ref.WeakReference<>(progress);
     }
 
     void sync(String repo) { status(repo, false); }
@@ -300,6 +313,7 @@ final class NativeGit {
         }
         if (!s.head.isEmpty()) action(list, panel, "最近提交", () -> dialog("最近提交").setMessage(s.log("recent"))
             .setPositiveButton("返回", (d, w) -> panel(repo, s)).show());
+        review = new java.lang.ref.WeakReference<>(panel);
         panel.show();
     }
 

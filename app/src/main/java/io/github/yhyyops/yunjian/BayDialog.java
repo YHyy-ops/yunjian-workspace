@@ -23,7 +23,6 @@ class BayDialog extends Dialog {
     BayDialog(MainActivity owner, String kicker, String title) {
         super(owner, android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         this.owner = owner;
-        setOwnerActivity(owner);
         Window w = getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.setDimAmount(.30f);
@@ -116,6 +115,7 @@ class BayDialog extends Dialog {
 
     @Override protected void onStart() {
         super.onStart();
+        owner.own(this);
         resize();
     }
 }

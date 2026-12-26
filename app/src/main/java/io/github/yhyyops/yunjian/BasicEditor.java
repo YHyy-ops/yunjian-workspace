@@ -2,7 +2,6 @@ package io.github.yhyyops.yunjian;
 
 import static io.github.yhyyops.yunjian.Support.*;
 
-import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -234,7 +233,32 @@ final class BasicEditor {
         column.requestFocus();
     }
 
-    void home() {
+    // In-memory configuration handoff only. Do not put a document into an
+    // Android state Bundle, hold a reference to the old Activity, or retain
+    // dialog contents (especially credentials and unconfirmed operations).
+    static final class Place {
+        final String id, file, revision, draft;
+        final boolean sync;
+        final int start, end, y;
+
+        Place(BasicEditor from) {
+            id = from.repo;
+            sync = from.screen == 1 && from.git.reviewing();
+            EditText view = from.editor;
+            file = view == null ? null : from.path;
+            revision = from.revision;
+            draft = view == null || from.original.contentEquals(view.getText()) ? null : view.getText().toString();
+            start = view == null ? 0 : view.getSelectionStart();
+            end = view == null ? 0 : view.getSelectionEnd();
+            y = view == null ? 0 : view.getScrollY();
+        }
+    }
+
+    Place retain() { return screen == 0 || repo == null ? null : new Place(this); }
+
+    void home() { start(null); }
+
+    void start(Place previous) {
         header(0, "云笺 Workspace", "基础编辑器  ·  本机仓库", button("完整模式", true, owner::retryFullMode));
         String info = reason.isEmpty() ? "" : reason + "\n";
         TextView note = label(info + "可离线编辑和提交。打开仓库后点「Git 同步」拉取或推送代码。", 14, MUTED, false);
@@ -269,10 +293,17 @@ final class BasicEditor {
             Button releases = button("云笺 " + version + "  ·  检查更新", false, () -> git.update(version));
             place(column, releases, -1, dp(46), 0, 0, 12);
             if (data.optJSONObject("download") != null) git.resumeDownload(data.getJSONObject("download"));
+            else if (previous != null && ids.contains(previous.id)) {
+                repo = previous.id;
+                project = titles.get(ids.indexOf(repo));
+                if (previous.file == null) files(previous.sync);
+                else open(previous.file, previous);
+            }
         });
     }
 
-    private void files() {
+    private void files() { files(false); }
+    private void files(boolean showGit) {
         request("list", json("repo", repo), json(), result -> {
             List<String> names = new ArrayList<>(), notes = new ArrayList<>();
             JSONArray items = result.getJSONArray("files");
@@ -290,6 +321,9 @@ final class BasicEditor {
                 if (LocalFiles.textKind(row.optString("kind"))) open(names.get(i));
                 else preview(row);
             });
+            // A completed request may already have committed or pushed.
+            // Only reload local status. Never replay the previous action.
+            if (showGit) git.sync(repo);
         });
     }
 
@@ -305,7 +339,7 @@ final class BasicEditor {
     }
 
     private void addFile() {
-        new AlertDialog.Builder(owner).setTitle("添加文件")
+        owner.alert("添加文件")
             .setItems(new String[]{"新建文本文件", "从平板导入文本、图片、PDF 或 Word"}, (d, index) -> {
                 if (index == 0) create();
                 else owner.nativeFile(repo, null);
@@ -384,7 +418,7 @@ final class BasicEditor {
         EditText name = new EditText(owner);
         name.setHint("例如  笔记.md");
         name.setSingleLine();
-        new AlertDialog.Builder(owner).setTitle("新建文本文件").setView(name)
+        owner.alert("新建文本文件").setView(name)
             .setNegativeButton("取消", null).setPositiveButton("创建", (d, w) -> {
                 String file = name.getText().toString().trim();
                 request("create", json("repo", repo), json("path", file, "text", ""), data -> open(file));
@@ -396,7 +430,8 @@ final class BasicEditor {
         public void onTextChanged(CharSequence s, int start, int before, int count) {}
     }
 
-    private void open(String file) {
+    private void open(String file) { open(file, null); }
+    private void open(String file, Place previous) {
         request("text", json("repo", repo, "path", file), json(), result -> {
             path = file;
             revision = result.getString("version");
@@ -429,6 +464,20 @@ final class BasicEditor {
             place(column, editor, -1, 0, 1, 0, 12);
             column.setFocusableInTouchMode(true);
             column.requestFocus();
+            if (previous != null) {
+                if (previous.draft != null && !previous.draft.equals(original)) {
+                    // Keep optimistic concurrency against the last revision
+                    // the author actually saw, even across an in-flight save.
+                    revision = previous.revision;
+                    editor.setText(previous.draft);
+                    if (!writable || !revision.equals(result.getString("version")))
+                        tip("文件已更改，请先导出当前草稿");
+                }
+                int n = editor.length();
+                editor.setSelection(Math.max(0,Math.min(previous.start,n)), Math.max(0,Math.min(previous.end,n)));
+                EditText restored = editor;
+                restored.post(() -> restored.scrollTo(0,previous.y));
+            }
         });
     }
 
@@ -449,7 +498,7 @@ final class BasicEditor {
         if (screen == 0) return false;
         if (screen == 1) home();
         else if (editor == null || original.contentEquals(editor.getText())) files();
-        else new AlertDialog.Builder(owner).setTitle("保存修改后返回？").setMessage(path)
+        else owner.alert("保存修改后返回？").setMessage(path)
             .setPositiveButton("保存后返回", (d, w) -> persist(true))
             .setNeutralButton("放弃修改", (d, w) -> files()).setNegativeButton("取消", null).show();
         return true;

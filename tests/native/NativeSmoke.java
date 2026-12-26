@@ -80,6 +80,21 @@ public final class NativeSmoke extends Instrumentation {
         throw new AssertionError("No click target");
     }
 
+    // Android may recreate the host for a system theme or resource overlay.
+    // Exercise the real lifecycle, including teardown of separately owned dialogs.
+    private Activity recreate(Activity activity) {
+        ActivityMonitor monitor = addMonitor(activity.getClass().getName(), null, false);
+        try {
+            runOnMainSync(activity::recreate);
+            Activity next = monitor.waitForActivityWithTimeout(90000);
+            if (next == null || next == activity || !activity.isDestroyed())
+                throw new AssertionError("Activity recreation did not complete");
+            return next;
+        } finally {
+            removeMonitor(monitor);
+        }
+    }
+
     private void click(String value) {
         act(value, v -> value.equals(text(v)) || value.contentEquals(
             v.getContentDescription() == null ? "" : v.getContentDescription()), NativeSmoke::press);
@@ -177,7 +192,7 @@ public final class NativeSmoke extends Instrumentation {
             // Simulate an abrupt process exit before the HTML editor could acknowledge startup.
             File marker = new File(context.getNoBackupFilesDir(), "web-starting");
             if (!marker.createNewFile()) throw new AssertionError("Use an empty test installation");
-            startActivitySync(new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),
+            Activity host = startActivitySync(new Intent(Intent.ACTION_MAIN).setClassName(context.getPackageName(),
                 "io.github.yhyyops.yunjian.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             expect("上次完整模式启动中断");
             expect("随手记");
@@ -215,6 +230,16 @@ public final class NativeSmoke extends Instrumentation {
             act("README editor", v -> v instanceof EditText && text(v).contains("云笺"),
                 v -> ((EditText)v).append("\nNative smoke test\n"));
             expect("有未保存的修改");
+            act("set caret", v -> v instanceof EditText && text(v).contains("Native smoke test"),
+                v -> ((EditText)v).setSelection(3, 7));
+            host = recreate(host);
+            expect("有未保存的修改");
+            act("restored draft", v -> v instanceof EditText && text(v).contains("Native smoke test"), v -> {
+                EditText field = (EditText)v;
+                if (field.getSelectionStart() != 3 || field.getSelectionEnd() != 7)
+                    throw new AssertionError("Editor selection lost on recreation");
+            });
+            progress("restored unsaved text and selection across Activity recreation");
             click("保存");
             expect("已保存到本机");
             click("返回");
@@ -228,9 +253,11 @@ public final class NativeSmoke extends Instrumentation {
             click("继续");
             fill("填写提交说明", "本机界面测试");
             click("本地提交");
+            expect("最近提交");
+            recreate(host);
             click("最近提交");
             expect("本机界面测试");
-            progress("diff, selective commit and history");
+            progress("diff, selective commit and restored Git history after Activity recreation");
             click("返回");
             expect("1 项改动");
             click("关闭");
