@@ -182,6 +182,31 @@ public final class NativeSmoke extends Instrumentation {
         progress("read a Word document, table and picture offline without changing the original");
     }
 
+    private void browseLongList(File tree) throws IOException {
+        // Force the native shelf to reuse rows, then select by path. The
+        // filtered adapter index must never open a different document.
+        File folder = new File(tree, "海风手札");
+        if (!folder.mkdir()) throw new AssertionError("Expected a new fixture folder");
+        for (int i=0; i<36; i++) {
+            File file = new File(folder, "沿海散步-" + i + (i%2 == 0 ? ".md" : ".txt"));
+            Files.write(file.toPath(), ("海风手札 · 第 " + i + " 篇").getBytes(StandardCharsets.UTF_8));
+        }
+        click("随手记");
+        act("long file list", v -> v instanceof ListView && ((ListView)v).getCount() >= 36,
+            v -> ((ListView)v).setSelection(((ListView)v).getCount()-1));
+        act("scrolled to last row", v -> v instanceof ListView && ((ListView)v).getFirstVisiblePosition() > 0
+            && ((ListView)v).getLastVisiblePosition() == ((ListView)v).getCount()-1, v -> {});
+        fill("按文件名或路径筛选", "手札/沿海散步-16.");
+        act("one matching path", v -> v instanceof ListView && ((ListView)v).getCount() == 1, v -> {});
+        click("海风手札/沿海散步-16.md");
+        expect("海风手札 · 第 16 篇");
+        click("返回");
+        act("full list after navigation", v -> v instanceof ListView && ((ListView)v).getCount() >= 36, v -> {});
+        click("返回");
+        expect("随手记");
+        progress("scrolled recycled rows and opened the correct file by Chinese path");
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
@@ -296,6 +321,7 @@ public final class NativeSmoke extends Instrumentation {
             if (!localTree().equals(tree) || !new File(tree, "notes.md").isFile())
                 throw new AssertionError("Removal affected a different project");
             progress("cancelled then confirmed local-only removal, other tree still intact");
+            browseLongList(tree);
             result.putString("result", "NATIVE_UI_PASS");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {

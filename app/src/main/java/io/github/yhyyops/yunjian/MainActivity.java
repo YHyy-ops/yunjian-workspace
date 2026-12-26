@@ -233,11 +233,18 @@ public class MainActivity extends Activity {
         container.postDelayed(() -> {
             if (gone() || ready || web == null || basic != null) return;
             alternate = new Button(this);
+            BayDialog.styleButton(alternate, BayDialog.BLUE, 0xfaffffff);
+            alternate.setPadding(dp(22), 0, dp(22), 0);
+            alternate.setElevation(dp(3));
             alternate.setText("打开基础编辑器");
             alternate.setOnClickListener(v -> basic(""));
-            FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             pos.bottomMargin = dp(28);
             container.addView(alternate, pos);
+            if (BayView.motion(this)) {
+                alternate.setAlpha(0);
+                alternate.animate().alpha(1).setDuration(180).start();
+            }
         }, 12000);
     }
 

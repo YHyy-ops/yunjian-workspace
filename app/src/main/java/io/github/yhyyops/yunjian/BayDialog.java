@@ -78,18 +78,31 @@ class BayDialog extends Dialog {
 
     final Button button(String title, int color, int fill, Runnable action) {
         Button button = new Button(owner);
-        button.setAllCaps(false);
         button.setText(title);
-        button.setTextSize(14);
-        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        button.setTextColor(color);
-        button.setStateListAnimator(null);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225be3),round(fill,26),round(Color.WHITE,26)));
+        styleButton(button,color,fill);
         button.setPadding(dp(14),dp(8),dp(14),dp(8));
         button.setMinHeight(dp(46));
         button.setMinWidth(dp(62));
         button.setOnClickListener(v -> action.run());
         return button;
+    }
+
+    // Keep the same touch feedback in native dialogs, the slow-start shortcut
+    // and the offline editor without creating a dialog just to style a button.
+    static void styleButton(Button button, int color, int fill) {
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        button.setTextColor(color);
+        button.setStateListAnimator(null);
+        float radius = 26 * button.getResources().getDisplayMetrics().density;
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(radius);
+        shape.setColor(fill);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setCornerRadius(radius);
+        mask.setColor(Color.WHITE);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24225be3),shape,mask));
     }
 
     final void place(View child, int margin) {

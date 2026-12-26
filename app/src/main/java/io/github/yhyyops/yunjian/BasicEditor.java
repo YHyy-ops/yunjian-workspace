@@ -5,6 +5,7 @@ import static io.github.yhyyops.yunjian.Support.*;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.*;
 import android.view.*;
@@ -64,15 +65,12 @@ final class BasicEditor {
     private Button button(String title, boolean primary, Runnable action) {
         Button b = new Button(owner);
         b.setText(title);
-        b.setAllCaps(false);
-        b.setTextSize(14);
+        BayDialog.styleButton(b, primary ? Color.WHITE : BLUE, primary ? BLUE : TINT);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         b.setPadding(dp(13), 0, dp(13), 0);
-        b.setTextColor(primary ? Color.WHITE : BLUE);
-        b.setBackground(fill(primary ? BLUE : TINT, 22));
         b.setOnClickListener(v -> { if (!busy) action.run(); });
         return b;
     }
@@ -104,6 +102,11 @@ final class BasicEditor {
         int pad = dp(owner.getResources().getConfiguration().screenWidthDp >= 700 ? 30 : 12);
         column.setPadding(pad, dp(12), pad, dp(12));
         frame.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        if (BayView.motion(owner) && restoring == null) {
+            column.setAlpha(.72f);
+            column.setTranslationY(dp(6));
+            column.animate().alpha(1).translationY(0).setDuration(180).start();
+        }
         LinearLayout bar = new LinearLayout(owner);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         place(column, bar, -1, dp(58), 0, 0, 0);
@@ -111,7 +114,7 @@ final class BasicEditor {
             Button back = button("‹", false, this::back);
             back.setTextSize(26);
             back.setContentDescription("返回");
-            place(bar, back, dp(42), dp(44), 0, 0, 0);
+            place(bar, back, dp(46), dp(46), 0, 0, 0);
         } else {
             ImageView icon = new ImageView(owner);
             icon.setImageResource(owner.getApplicationInfo().icon);
@@ -162,10 +165,18 @@ final class BasicEditor {
         final List<Integer> shown = new ArrayList<>();
         for (int i = 0; i < names.size(); i++) shown.add(i);
         ListView view = new ListView(owner);
-        view.setDivider(null);
-        view.setDividerHeight(dp(5));
-        view.setBackground(fill(Color.WHITE, 16));
-        view.setPadding(dp(6), dp(6), dp(6), dp(6));
+        view.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        view.setDividerHeight(dp(6));
+        view.setPadding(dp(8), dp(8), dp(8), dp(8));
+        view.setDrawSelectorOnTop(true);
+        FrameLayout shelf = new FrameLayout(owner);
+        shelf.setBackground(fill(Color.WHITE, 18));
+        shelf.setClipToOutline(true);
+        // The coast stays still under the scrolling list. Opaque paper keeps
+        // every row readable even with very large system fonts.
+        BayView coast = new BayView(owner,false);
+        coast.setAlpha(.78f);
+        shelf.addView(coast,-1,-1);
         BaseAdapter adapter = new BaseAdapter() {
             public int getCount() { return shown.size(); }
             public Object getItem(int i) { return names.get(shown.get(i)); }
@@ -176,28 +187,35 @@ final class BasicEditor {
                 if (row == null) {
                     row = new LinearLayout(owner);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(dp(14), dp(11), dp(10), dp(11));
+                    row.setPadding(dp(12), dp(9), dp(10), dp(9));
+                    GradientDrawable paper = fill(Color.WHITE, 12);
+                    paper.setStroke(dp(1),0xffdfebf5);
+                    row.setBackground(paper);
+                    place(row, new ShelfMark(owner), dp(36), dp(46), 0, 0, 0);
                     LinearLayout text = new LinearLayout(owner);
                     text.setOrientation(LinearLayout.VERTICAL);
                     TextView top = label("", 16, INK, true);
                     top.setSingleLine();
                     top.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                     text.addView(top);
-                    text.addView(label("", 13, MUTED, false));
-                    place(row, text, 0, -2, 1, 0, 0);
+                    TextView meta = label("", 13, MUTED, false);
+                    meta.setSingleLine();
+                    meta.setEllipsize(TextUtils.TruncateAt.END);
+                    text.addView(meta);
+                    place(row, text, 0, -2, 1, 12, 0);
                     if (remove != null) {
                         Button del = button("删除", false, () -> {});
                         del.setFocusable(false);
-                        del.setTextColor(0xffa93e36);
-                        del.setBackground(fill(0xfffff1ed, 10));
+                        BayDialog.styleButton(del, BayDialog.RED, 0xfffff3f4);
                         place(row, del, -2, dp(44), 0, 8, 0);
                     }
                 }
-                LinearLayout text = (LinearLayout)row.getChildAt(0);
+                ((ShelfMark)row.getChildAt(0)).bind(i,search ? names.get(i) : null);
+                LinearLayout text = (LinearLayout)row.getChildAt(1);
                 ((TextView)text.getChildAt(0)).setText(names.get(i));
                 ((TextView)text.getChildAt(1)).setText(descriptions.get(i));
                 if (remove != null) {
-                    View del = row.getChildAt(1);
+                    View del = row.getChildAt(2);
                     del.setContentDescription("从本机删除 " + names.get(i));
                     del.setOnClickListener(v -> { if (!busy) remove.select(i); });
                 }
@@ -229,9 +247,11 @@ final class BasicEditor {
         }
         TextView empty = label(search ? "没有匹配的文件，可新建或导入" : "暂无本地仓库", 15, MUTED, false);
         empty.setGravity(Gravity.CENTER);
-        place(column, empty, -1, 0, 1, 0, 12);
+        empty.setBackgroundColor(0xbfffffff);
+        shelf.addView(empty,-1,-1);
         view.setEmptyView(empty);
-        place(column, view, -1, 0, 1, 0, 12);
+        shelf.addView(view,-1,-1);
+        place(column, shelf, -1, 0, 1, 0, 12);
         column.setFocusableInTouchMode(true);
         column.requestFocus();
     }
