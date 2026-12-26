@@ -1,4 +1,5 @@
 <script setup>
+import {reveal,tween} from './motion'
 import {ref, shallowRef, computed, inject, nextTick, onMounted, onBeforeUnmount, watch} from 'vue'
 import {ArrowLeft, GitBranch, GitCommitHorizontal, Github, GitMerge, ArrowDown, ArrowUp, ArrowRight, ChevronRight, RefreshCw, X, CircleCheck, CircleAlert, LoaderCircle, LockKeyhole, ExternalLink, History, UserRound, Globe2} from 'lucide-vue-next'
 import {message} from './api'
@@ -92,13 +93,24 @@ function back(){
   if(active.value)return
   changeView('home')
 }
-function close(){
-  if(changing.value)return false
-  shell.value?.close()
-  emit('close')
+let closing=false
+function close(immediate=false){
+  if(changing.value || closing)return false
+  closing=true
+  const finish=()=>{
+    shell.value?.close()
+    if(alive)emit('close')
+  }
+  const anim=immediate===true?null:tween(shell.value?.firstElementChild,[
+    {transform:'none',opacity:1},{transform:'translateX(32px)',opacity:0}
+  ],215,'cubic-bezier(.35,0,.6,1)')
+  if(anim){
+    shell.value.firstElementChild.inert=true
+    anim.onfinish=anim.oncancel=finish
+  }else finish()
   return true
 }
-defineExpose({close})
+defineExpose({close:()=>close(true)})
 async function request(action,params={}){
   const s=state.value
   const payload={action,...(s?{head:s.head,branch:s.branch,remoteHead:s.remoteHead}:{}),...params}
@@ -151,6 +163,9 @@ function inspect(row) {
 function editFile(path) {
   if(!active.value&&editable.value&&close())emit('open',path)
 }
+watch([tab,view],([section,screen])=>{
+  reveal(scroller.value,section==='history'||screen!=='home'?9:-9,0,165)
+},{flush:'post'})
 watch([file,active,tab,view],async([row,blocked,which,screen])=>{
   const id=++diffId
   compare.value=null
@@ -222,6 +237,7 @@ function beforeClose(e){if(changing.value){e.preventDefault();e.returnValue=''}}
 onMounted(()=>{
   window.addEventListener('beforeunload',beforeClose)
   shell.value.showModal()
+  reveal(shell.value.firstElementChild,34,0,230)
   refresh()
 })
 onBeforeUnmount(()=>{alive=false;diffId++;window.removeEventListener('beforeunload',beforeClose)})

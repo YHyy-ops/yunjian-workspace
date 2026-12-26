@@ -66,6 +66,7 @@ function jump(line, focus=false){
     effects:EditorView.scrollIntoView(l.from,{y:'start',yMargin:line===1?40:10})})
   if(focus) view.focus()
 }
+function refocus(){view?.focus()}
 function updateSize(){view?.requestMeasure()}
 function replace(value){
   view.dispatch({changes:{from:0,to:view.state.doc.length,insert:value},selection:{anchor:0}})
@@ -131,6 +132,6 @@ onMounted(()=>{
   view.scrollDOM.addEventListener('scroll',moved,{passive:true})
 })
 onBeforeUnmount(()=>{cancelAnimationFrame(scrollFrame);view?.destroy()})
-defineExpose({jump,command,currentLine,updateSize,replace,find,setFind})
+defineExpose({jump,refocus,command,currentLine,updateSize,replace,find,setFind})
 </script>
 <template><div ref="holder" class="source" :class="{codeview:!props.markdown}"></div></template>

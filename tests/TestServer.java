@@ -38,21 +38,29 @@ public final class TestServer {
              Git seed = Git.init().setInitialBranch("main").setDirectory(temp.resolve("seed").toFile()).call()) {
             change(seed, remote, "# 示例仓库\n");
         }
+        // Native sign-in is tested on the emulator. The WebView only sees
+        // identity data here, with a deterministic cancellation and replacement.
+        String[] login = {""};
+        int accountVisits = 0;
         Hub hub = new Hub(new Hub.Session(){
             public String secret(){return "";}
-            public JSONObject identity(){return json("login","");}
+            public JSONObject identity(){return json("login",login[0],"id",1);}
             public void connect(JSONObject info,String token) {throw new UnsupportedOperationException();}
-            public void signOut(){}
+            public void signOut(){login[0]="";}
         }) {
             private int checks;
             private boolean firstClone = true;
+            @Override JSONArray catalog() {
+                return new JSONArray().put(json("fullName", "demo/coast", "owner", "demo", "name", "coast",
+                    "branch", "main", "visibility", "private", "size", 357, "local", false));
+            }
             @Override JSONObject update(long code) throws Exception {
                 checks++;
                 if (checks == 4) return updateInfo(json("versionName", args[0], "versionCode", code,
                     "apk", "Yunjian-Workspace-" + args[0] + ".apk", "sha256", sha(new byte[0]), "bytes", 5200000), code);
                 if (checks == 5) throw new IOException("simulated network outage");
-                return updateInfo(json("versionName", "1.1.1", "versionCode", 10101,
-                  "apk", "Yunjian-Workspace-1.1.1.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
+                return updateInfo(json("versionName", "1.2.1", "versionCode", 10201,
+                  "apk", "Yunjian-Workspace-1.2.1.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
                   "repositoryDownload", checks > 1), code);
             }
             @Override public String origin(String name) {
@@ -86,7 +94,19 @@ public final class TestServer {
                         String route = q.getString("route");
                         JSONObject body = q.optJSONObject("body");
                         JSONObject data;
-                        if (route.equals("testWordImage")) {
+                        if (route.equals("account")) {
+                            require(body.length() == 0 && q.getJSONObject("params").length()==0,
+                                    400,"Credentials must not pass through the WebView");
+                            accountVisits++;
+                            if (accountVisits == 1) data = json("cancelled", true);
+                            else {
+                                login[0] = accountVisits == 2 ? "notebook" : "coastal-reader";
+                                data = json("ok", true);
+                            }
+                        } else if (route.equals("disconnect")) {
+                            desk.signOut();
+                            data = json("ok", true);
+                        } else if (route.equals("testWordImage")) {
                             JSONObject params = q.getJSONObject("params");
                             Path path = desk.files(params.getString("repo")).wordFile(params.getString("path"));
                             byte[] image = DocxReader.image(path,params.getString("entry"));

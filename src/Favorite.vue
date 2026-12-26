@@ -1,4 +1,5 @@
 <script setup>
+import {canMove} from './motion'
 import {Star} from 'lucide-vue-next'
 
 const props=defineProps({book:Object})
@@ -7,7 +8,7 @@ const emit=defineEmits(['error'])
 function flip(e){
   const el=e.currentTarget
   if(!props.book.set('favorite',!props.book.favorite)) return emit('error','无法保存收藏，请检查本机存储空间')
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if(!canMove()) return
   el.querySelector('svg')?.animate([{transform:'scale(.75)'},{transform:'scale(1.17)'},{transform:'scale(1)'}],300)
   if(!props.book.favorite) return
   const colors=['#ffc14d','#ff6b6b','#8b6cff','#17b097','#ffc14d','#ff6b6b','#3d8bff','#ff9f5a']

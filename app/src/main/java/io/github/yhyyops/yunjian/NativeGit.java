@@ -80,17 +80,21 @@ final class NativeGit {
         field.setSaveEnabled(false);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        FrameLayout box = new FrameLayout(owner);
-        box.setPadding(dp(20), dp(8), dp(20), 0);
-        box.addView(field);
-        AlertDialog d = dialog(title).setMessage(help).setView(box)
-            .setPositiveButton(ok, null).setNegativeButton("取消", null).show();
-        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        BayDialog d = new BayDialog(owner,"云笺工作区",title);
+        d.place(d.text(help,14,BayDialog.SUB,false),0);
+        field.setBackground(d.round(0xffeff5ff,12));
+        field.setPadding(dp(12),dp(9),dp(12),dp(9));
+        field.setMinHeight(dp(52));
+        field.setTextColor(BayDialog.INK);
+        field.setHintTextColor(BayDialog.SUB);
+        d.place(field,14);
+        d.actions(d.button("取消",BayDialog.SUB,0xffeff4fb,d::cancel),d.button(ok,0xffffffff,BayDialog.BLUE,() -> {
             String value = field.getText().toString().trim();
             if (value.isEmpty()) { field.setError("请填写内容"); return; }
             d.dismiss();
             submit.accept(value);
-        });
+        }));
+        d.show();
     }
 
     void update(String version) {
@@ -143,33 +147,47 @@ final class NativeGit {
     }
 
     private void connect() {
-        owner.connectBasic(value -> run("正在连接 GitHub", () -> {
-            desk.connect(value);
-            return json();
-        }, result -> home.run()));
+        owner.connectBasic(home);
     }
 
     void account(String login) {
         if (login.isEmpty()) { connect(); return; }
-        dialog("GitHub 账号").setMessage("当前账号   @" + login + "\n断开会清除本机凭据和远端列表，已下载的仓库保留在设备上。")
-            .setNegativeButton("关闭", null).setPositiveButton("更换令牌", (d, w) -> connect())
-            .setNeutralButton("断开连接", (d, w) ->
-                run("正在断开", () -> { desk.signOut(); return json(); }, result -> home.run())).show();
+        BayDialog d = new BayDialog(owner,"GitHub 账号","@" + login);
+        d.place(d.text("令牌由 Android Keystore 加密保存在本机。",14,BayDialog.SUB,false),0);
+        d.place(d.button("浏览已授权仓库",BayDialog.BLUE,0xffeff5ff,() -> { d.dismiss(); catalog(); }),14);
+        d.place(d.button("更换令牌",0xffffffff,BayDialog.BLUE,() -> { d.dismiss(); connect(); }),9);
+        d.actions(d.button("关闭",BayDialog.SUB,0xffeff4fb,d::cancel),d.button("断开连接",BayDialog.RED,0xfffff3f4,() -> {
+            d.dismiss();
+            BayDialog confirm = new BayDialog(owner,"@" + login,"断开此设备上的连接？");
+            confirm.place(confirm.text("将清除本机令牌和授权列表。仓库、草稿和未推送的提交都会保留。",14,BayDialog.SUB,false),0);
+            confirm.actions(confirm.button("取消",BayDialog.SUB,0xffeff4fb,confirm::cancel),
+                confirm.button("确认断开",0xffffffff,BayDialog.RED,() -> {
+                    confirm.dismiss();
+                    run("正在断开", () -> { desk.signOut(); return json(); }, result -> home.run());
+                }));
+            confirm.show();
+        }));
+        d.show();
     }
 
     void add(boolean connected) {
-        String[] choices = connected ? new String[]{"输入 GitHub 仓库地址", "新建本地仓库", "浏览已授权仓库"}
-                                     : new String[]{"输入 GitHub 仓库地址", "新建本地仓库", "连接 GitHub 账号"};
-        dialog("添加仓库").setItems(choices, (d, index) -> {
-            if (index == 0) {
-                input("克隆 GitHub 仓库", "支持 GitHub HTTPS 地址或仓库全名。私有仓库请先连接 GitHub。", "所有者/仓库名", "查看仓库",
-                    raw -> inspect(raw.replaceFirst("(?i)^https://github\\.com/", "").replaceFirst("/$", "").replaceFirst("\\.git$", "")));
-            } else if (index == 1) {
-                input("新建本地仓库", "仅存放在此设备，可以离线提交。", "仓库名称", "创建",
-                    name -> run("正在创建仓库", () -> desk.request("newLocal", json(), json("name", name)), r -> home.run()));
-            } else if (connected) catalog();
-            else connect();
-        }).setNegativeButton("取消", null).show();
+        BayDialog d = new BayDialog(owner,"我的书架","添加仓库");
+        d.place(d.button("输入 GitHub 仓库地址",0xffffffff,BayDialog.BLUE,() -> {
+            d.dismiss();
+            input("克隆 GitHub 仓库","公开仓库可直接克隆。私有仓库请先连接账号。","所有者/仓库名","查看仓库",
+                raw -> inspect(raw.replaceFirst("(?i)^https://github\\.com/", "").replaceFirst("/$", "").replaceFirst("\\.git$", "")));
+        }),0);
+        d.place(d.button(connected?"浏览已授权仓库":"连接 GitHub 账号",BayDialog.BLUE,0xffedf4ff,() -> {
+            d.dismiss();
+            if (connected) catalog(); else connect();
+        }),9);
+        d.place(d.button("新建本地仓库",BayDialog.INK,0xffeff4fb,() -> {
+            d.dismiss();
+            input("新建本地仓库","仅存放在此设备，可以离线提交。","仓库名称","创建",
+                name -> run("正在创建仓库", () -> desk.request("newLocal",json(),json("name",name)),r -> home.run()));
+        }),9);
+        d.place(d.button("取消",BayDialog.SUB,0xffffffff,d::cancel),6);
+        d.show();
     }
 
     private void catalog() {
@@ -190,11 +208,16 @@ final class NativeGit {
         run("正在核对仓库", () -> desk.request("inspect", json(), json("fullName", name)), data -> {
             String full = data.getString("fullName");
             String info = data.getString("visibility").equals("private") ? "私有" : "公开";
-            dialog("克隆到本机").setMessage(full + "\n\n" + info + "  ·  " + data.getString("branch") +
-                "  ·  约 " + data.getLong("size") + " KiB\n将下载默认分支及其历史记录。")
-                .setPositiveButton("开始克隆", (d, w) -> run("正在开始克隆",
-                    () -> desk.request("import", json(), json("fullName", full)), this::resumeDownload))
-                .setNegativeButton("取消", null).show();
+            BayDialog d = new BayDialog(owner,"克隆到本机",full);
+            d.place(d.text(info + "  ·  " + data.getString("branch") + "  ·  约 "
+                    + data.getLong("size") + " KiB",14,BayDialog.BLUE,true),0);
+            d.place(d.text("将下载默认分支及其历史记录。",14,BayDialog.SUB,false),8);
+            d.actions(d.button("取消",BayDialog.SUB,0xffeff4fb,d::cancel),
+                d.button("开始克隆",0xffffffff,BayDialog.BLUE,() -> {
+                    d.dismiss();
+                    run("正在开始克隆", () -> desk.request("import", json(), json("fullName", full)), this::resumeDownload);
+                }));
+            d.show();
         });
     }
 

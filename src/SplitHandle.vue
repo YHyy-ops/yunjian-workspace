@@ -1,7 +1,7 @@
 <script setup>
 import {GripVertical} from 'lucide-vue-next'
 // Lucian #101. Use the local pane width, even in Android split-screen.
-const props=defineProps({ratio:Number})
+const props=defineProps({ratio:Number,minimum:Number})
 const emit=defineEmits(['change','finish'])
 let drag
 function start(e) {
@@ -26,7 +26,7 @@ function adjust(value) {
 </script>
 <template>
   <div class="split-handle" role="separator" tabindex="0" aria-orientation="vertical"
-    aria-label="调整分栏宽度" aria-valuemin="32" aria-valuemax="68" :aria-valuenow="Math.round(ratio)"
+    aria-label="调整分栏宽度" :aria-valuemin="Math.round(minimum)" :aria-valuemax="Math.round(100-minimum)" :aria-valuenow="Math.round(ratio)"
     title="拖动调整分栏，双击恢复等宽" @pointerdown="start" @pointermove="move"
     @pointerup="finish" @lostpointercapture="finish" @pointercancel="finish"
     @dblclick="adjust(50)" @keydown.left.prevent="adjust(ratio-3)" @keydown.right.prevent="adjust(ratio+3)"

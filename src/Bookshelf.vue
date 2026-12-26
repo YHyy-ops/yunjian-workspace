@@ -10,13 +10,14 @@ import Segmented from './Segmented.vue'
 import ScenePicker from './ScenePicker.vue'
 import BookCover from './BookCover.vue'
 import Favorite from './Favorite.vue'
+import {reveal as glide} from './motion'
 import './shelf.css'
 
-const props=defineProps({books:Array,scene:String,loaded:Boolean,failure:String,downloading:Boolean})
+const props=defineProps({away:Boolean,activeId:String,books:Array,scene:String,loaded:Boolean,failure:String,downloading:Boolean})
 const emit=defineEmits(['visit','cover','scene','drift','show','search','retry','add','notice'])
 const tabs=[['shelf','书架'],['stars','收藏'],['recent','最近']]
 const filter=ref('shelf'), grid=ref(!!get('grid')), focus=ref(get('recent-project'))
-const track=ref(), width=ref(0), height=ref(0), reveal=ref(32)
+const library=ref(), track=ref(), width=ref(0), height=ref(0), reveal=ref(32)
 const starred=computed(()=>props.books.filter(b=>b.favorite))
 const recent=computed(()=>props.books.filter(b=>b.visited||b.last).sort((a,b)=>b.visited-a.visited))
 const list=computed(()=>filter.value==='stars'?starred.value:filter.value==='recent'?recent.value:props.books)
@@ -37,7 +38,7 @@ function step(direction) {
   focus.value=list.value[(index.value+direction+list.value.length)%list.value.length].repo.id
 }
 function keyboard(e) {
-  if(document.querySelector('dialog[open]')||!shelved.value||e.altKey||e.ctrlKey||e.metaKey)return
+  if(props.away||e.defaultPrevented||document.querySelector('dialog[open]')||!shelved.value||e.altKey||e.ctrlKey||e.metaKey)return
   if(e.key==='ArrowLeft'||e.key==='ArrowRight') {
     e.preventDefault()
     step(e.key==='ArrowLeft'?-1:1)
@@ -79,10 +80,22 @@ watch(track,el=>{
   resize.observe(el)
   measure()
 },{flush:'post'})
-watch([grid,filter],()=>{reveal.value=32;store('grid',grid.value)})
-watch([book,shelved,list],([b,on,items],_,cleanup)=>{
+watch(()=>props.activeId,id=>{
+  if(id)focus.value=id
+})
+watch([grid,filter],()=>{
+  reveal.value=32
+  store('grid',grid.value)
+})
+watch([grid,filter],()=>{
+  if(props.away)return
+  const body=library.value?.querySelector('.jb-exhibit,.jb-gridwall,.jb-historylist,.jb-zero')
+  glide(body,0,7,205)
+  glide(library.value?.querySelector('.jb-summary'),0,4,180)
+},{flush:'post'})
+watch([book,shelved,list,()=>props.away],([b,on,items,away],_,cleanup)=>{
   emit('drift',items.length>1?index.value/(items.length-1)-.43:0)
-  if(!b||!on)return
+  if(away||!b||!on)return
   // Don't send thousands of file records to the WebView for two counts.
   let valid=true
   const timer=setTimeout(async()=>{
@@ -126,7 +139,7 @@ const slots=computed(()=>{
 })
 </script>
 <template>
-  <main class="jb-library" :data-layout="shelved?'shelf':'grid'">
+  <main ref="library" class="jb-library" :data-layout="shelved?'shelf':'grid'">
     <header class="yb-top jb-mainbar">
       <button class="jb-brand" aria-label="云笺设置与更新" title="设置与更新" @click="emit('show','settings')">
         <img src="/logo.svg" alt="">云笺<ChevronDown class="jb-down"/>
@@ -168,7 +181,7 @@ const slots=computed(()=>{
     <template v-else-if="shelved">
       <section class="jb-exhibit" aria-label="本机仓库" @pointerdown="down" @pointerup="up" @pointercancel="pointer=null">
         <div class="jb-collection" ref="track">
-          <button v-for="{b,selected,style} in slots" :key="b.repo.id" class="jb-unit" :style="style" :title="b.repo.fullName"
+          <button v-for="{b,selected,style} in slots" :key="b.repo.id" class="jb-unit" :data-book="selected?b.repo.id:undefined" :style="style" :title="b.repo.fullName"
             :aria-label="(selected?'打开目录 ':'选中 ')+b.repo.fullName" :aria-pressed="selected" @click="select(b)">
             <span class="jb-hardware">
               <BookCover :book="b" spine/>
@@ -195,7 +208,7 @@ const slots=computed(()=>{
         <div class="jb-acts">
           <button class="jb-sub jb-gitkey" aria-label="Git 同步" @click="open(book,'git')"><GitBranch/>Git<span class="jb-num has" v-if="book.changes">{{book.changes>=1500?'1500+':book.changes}}</span></button>
           <button class="jb-sub jb-toc" @click="open(book)"><List/>目录</button>
-          <button class="jb-action jb-resume" @click="open(book,'resume')">{{book.last?(book.readOnly?'继续阅读':'继续编辑'):'打开仓库'}}<ArrowRight/></button>
+          <button class="jb-action jb-resume" @click="open(book,'resume')">{{book.last?(book.resumeReading?'继续阅读':'继续编辑'):'打开仓库'}}<ArrowRight/></button>
         </div>
       </footer>
     </template>
@@ -208,7 +221,7 @@ const slots=computed(()=>{
       <button class="jb-sub" v-if="reveal<list.length" @click="reveal+=32">显示更多</button>
     </section>
     <section v-else class="jb-gridwall">
-      <button v-for="b in list.slice(0,reveal)" :key="b.repo.id" class="jb-gridcard" @click="open(b)">
+      <button v-for="b in list.slice(0,reveal)" :key="b.repo.id" class="jb-gridcard" :data-book="b.repo.id" @click="open(b)">
         <span class="jb-wallcover"><BookCover :book="b"/></span>
         <span class="jb-wallline"><Star v-if="b.favorite"/><b class="one-line">{{b.repo.name}}</b></span>
       </button>

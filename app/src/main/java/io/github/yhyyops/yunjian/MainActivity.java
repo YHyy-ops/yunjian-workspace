@@ -12,7 +12,6 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.*;
 import android.provider.OpenableColumns;
-import android.text.InputType;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -33,6 +32,8 @@ public class MainActivity extends Activity {
     private BasicEditor basic;
     private StartupGuard startup;
     private Button alternate;
+    private BayView launch;
+    private AccessDialog access;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -51,8 +52,8 @@ public class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
-        ProgressBar bar = new ProgressBar(this);
-        container.addView(bar, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        launch = new BayView(this, true);
+        container.addView(launch);
         requests.execute(() -> {
             try {
                 if (workbench == null) {
@@ -137,6 +138,7 @@ public class MainActivity extends Activity {
         ready = false;
         web = null;
         alternate = null;
+        launch = null;
         container.removeAllViews();
         if (previous != null) previous.destroy();
     }
@@ -196,8 +198,9 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Yunjian");
         web.setBackgroundColor(0xfff3f8fd);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        container.removeAllViews();
-        container.addView(web);
+        // Keep the native coast above the renderer until the first real shelf
+        // can be drawn. Do not wait for an animation or a network transaction.
+        container.addView(web, 0);
         web.loadUrl(AssetClient.ROOT + "index.html");
         // On slow devices the user can choose a native editing session while WebView starts.
         container.postDelayed(() -> {
@@ -209,6 +212,15 @@ public class MainActivity extends Activity {
             pos.bottomMargin = dp(28);
             container.addView(alternate, pos);
         }, 12000);
+    }
+
+    private void revealShelf(WebView page) {
+        BayView scene = launch;
+        if (scene == null || page != web || gone()) return;
+        launch = null;
+        if (BayView.motion(this))
+            scene.animate().alpha(0).setDuration(180).withEndAction(() -> container.removeView(scene)).start();
+        else container.removeView(scene);
     }
 
     private void theme(boolean dark) {
@@ -248,7 +260,12 @@ public class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onResume() { super.onResume(); resumed = true; if (web != null) web.onResume(); }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (access != null) access.resize();
+    }
     @Override protected void onDestroy() {
+        if (access != null) access.dismiss();
         if (web != null) {
             web.removeJavascriptInterface("Yunjian");
             container.removeView(web);
@@ -282,6 +299,10 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> { if (!gone() && web != null) theme(dark); });
         }
 
+        @JavascriptInterface public void motion(boolean enabled) {
+            getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("motion", enabled).apply();
+        }
+
         @JavascriptInterface public void homeReady() {
             runOnUiThread(() -> {
                 if (gone() || web == null || ready) return;
@@ -290,6 +311,13 @@ public class MainActivity extends Activity {
                 alternate = null;
                 requests.execute(() -> {
                     if (!startup.clear()) trace("Could not clear startup marker");
+                });
+                WebView page = web;
+                // Some OEM renderers can drop a visual-state callback while
+                // backgrounded. The guard has already been cleared above.
+                container.postDelayed(() -> revealShelf(page), 450);
+                page.postVisualStateCallback(1, new WebView.VisualStateCallback() {
+                    @Override public void onComplete(long id) { revealShelf(page); }
                 });
                 trace("UI ready");
             });
@@ -352,41 +380,23 @@ public class MainActivity extends Activity {
         });
     }
 
-    void connectBasic(java.util.function.Consumer<String> connect) { account(-1, connect); }
+    void connectBasic(Runnable connected) { account(-1, connected); }
 
     private void account(int id) { account(id, null); }
 
-    private void account(int id, java.util.function.Consumer<String> nativeConnect) {
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setHint("github_pat_…");
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        field.setSaveEnabled(false);
-        FrameLayout frame = new FrameLayout(this);
-        frame.setPadding(dp(21), dp(6), dp(21), dp(4));
-        frame.addView(field);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("在此设备连接 GitHub")
-            .setMessage("在 GitHub 创建细粒度个人访问令牌，只勾选要用的仓库。拉取需要 Contents 读取权限，推送需要读写权限。凭据由本机 Android Keystore 加密保护。")
-            .setView(frame).setNegativeButton("取消", (d, w) -> deliver(id, json("cancelled", true), null))
-            .setNeutralButton("创建令牌", null).setPositiveButton("验证并连接", null)
-            .setOnCancelListener(d -> deliver(id, json("cancelled", true), null)).create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> AssetClient.external(this, Hub.TOKEN_PAGE));
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String value = field.getText().toString().trim();
-                if (value.isEmpty()) { field.setError("请粘贴令牌"); return; }
-                field.getText().clear();
-                dialog.dismiss();
-                if (nativeConnect != null) { nativeConnect.accept(value); return; }
-                requests.execute(() -> {
-                    try { workbench.connect(value); deliver(id, json("ok", true), null); }
-                    catch (Exception | LinkageError e) { deliver(id, null, e); }
-                });
-            });
+    private void account(int id, Runnable connected) {
+        if (access != null || gone()) {
+            deliver(id, json("cancelled", true), null);
+            return;
+        }
+        access = new AccessDialog(this, workbench, requests, ok -> {
+            if (gone()) return;
+            if (connected != null) {
+                if (ok) connected.run();
+            } else deliver(id, ok ? json("ok", true) : json("cancelled", true), null);
         });
-        dialog.show();
+        access.setOnDismissListener(d -> access = null);
+        access.show();
     }
 
     private static final class Transfer {

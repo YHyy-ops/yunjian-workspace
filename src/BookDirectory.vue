@@ -7,6 +7,7 @@ import {two,timeAgo} from './books'
 import BookCover from './BookCover.vue'
 import Favorite from './Favorite.vue'
 import FileIcon from './FileIcon.vue'
+import {reveal} from './motion'
 import './directory.css'
 
 const props=defineProps({
@@ -57,8 +58,10 @@ function thumb(file) {
   return endpoint('image',img.path,{v:img.modified})
 }
 function changePage(next){
+  if(page.value===next && !query.value)return
   query.value=''
   page.value=next
+  nextTick(()=>reveal(scroller.value,next==='docs'?-9:9,0,165))
 }
 function back(){
   if(searching.value){toggleSearch();return true}
@@ -149,7 +152,7 @@ watch(samples,(paths,_,clean)=>{
           <Bookmark v-if="lastFile" class="bookmark" :size="16"/>
           <span class="one-line">{{lastFile?base(last):''}}</span>
           <span class="jgrow"></span>
-          <button v-if="files.length" class="jb-action" :disabled="busy" @click="emit('resume')">{{lastFile?(lastFile.writable?'继续编辑':'继续阅读'):'打开文档'}}<ArrowRight/></button>
+          <button v-if="files.length" class="jb-action" :disabled="busy" @click="emit('resume')">{{lastFile?(lastFile.writable&&!book.resumeReading?'继续编辑':'继续阅读'):'打开文档'}}<ArrowRight/></button>
         </footer>
       </section>
     </div>

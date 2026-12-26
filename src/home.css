@@ -41,10 +41,6 @@
 .switcher-actions{display:flex;align-items:center;margin-top:14px;padding-top:18px;border-top:1px solid var(--line);gap:10px}
 .switcher-actions button{flex:1}
 @media(max-width:374px){.switcher-actions button{padding-inline:6px}}
-.source-switch{display:flex;gap:4px;padding:4px;background:var(--canvas);border:1px solid var(--line);border-radius:13px;margin:20px 0 18px}
-.source-switch button{font-size:14px;color:var(--sub);flex:1;height:40px;border-radius:10px}
-.source-switch button svg{width:17px;height:17px}
-.source-switch button.active{font-weight:610;color:var(--deep);background:var(--surface);box-shadow:0 1px 4px #161e481a}
 .hub-dialog .inline-link{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--deep);font-weight:570;text-decoration:none;min-height:35px}
 .hub-dialog .help-body h3{margin-top:20px}
 .hub-dialog .help-body p{line-height:1.75}

@@ -36,7 +36,12 @@ export function createBooks(repos) {
     }
     return reactive({
       repo, number:index+1, cover, favorite:!!get('favorite'), last:get('last',''),
-      readOnly:get('last-read-only',false), visited:get('visited',0), count:null, changes:null,
+      resumeReading:get('last-view')==='read'||get('last-read-only',false),
+      rememberView(mode) {
+        this.resumeReading=mode==='read'
+        store('last-view',mode)
+      },
+      visited:get('visited',0), count:null, changes:null,
       set(key, value) {
         if (store(key,value)) {this[key]=value;return true}
         return false

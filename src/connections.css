@@ -1,0 +1,170 @@
+/* Shared coastal stationery for account, repository and update dialogs.
+   The foreground stays on plain paper, even in a high-contrast scene. */
+.yb .hub-dialog{
+  --inset:clamp(18px,3vw,28px);--bay-title:#132342;--bay-text:#354765;--bay-sub:#536682;
+  --bay-ink:#2056d4;--bay-line:#233c621c;--bay-row:#f5f8fe;
+  width:min(506px,94vw);border-radius:23px;overscroll-behavior:contain;
+  background:var(--surface);font:14px/1.5 var(--ui);color:var(--bay-title);scrollbar-width:thin
+}
+.yb .hub-dialog.hub-wide{width:min(620px,94vw)}
+.yb .hub-dialog::backdrop{background:#172f5945;backdrop-filter:blur(5px)}
+.yb .hub-dialog .dialog-inner{padding:var(--inset);min-width:0}
+.yb .hub-dialog .close-dialog{
+  right:12px;top:12px;width:40px;height:40px;z-index:3;color:var(--bay-text);border-radius:50%
+}
+.yb .hub-dialog .close-dialog svg{width:18px;height:18px}
+.yb .hub-dialog .close-dialog:hover{background:#8b9db920}
+.bay-heading{
+  display:flex;align-items:center;gap:15px;position:relative;isolation:isolate;overflow:hidden;
+  min-height:116px;padding:26px 54px 23px var(--inset);
+  margin:calc(-1 * var(--inset)) calc(-1 * var(--inset)) 21px;
+  background:linear-gradient(112deg,#f8fbff 0%,#eef6ff 50%,#dbedff);
+  border-bottom:1px solid var(--bay-line)
+}
+.bay-coast{
+  z-index:-1;position:absolute;bottom:0;right:0;width:51%;height:100%;
+  background:url('./cove.svg') 50% 80%/cover no-repeat;
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 48%)
+}
+.yb[data-scene=aura] .bay-heading{background:linear-gradient(114deg,#f6faff 30%,#e4eaff 72%,#ffecf5)}
+.yb[data-scene=aura] .bay-coast{filter:hue-rotate(25deg)}
+.yb[data-scene=sun] .bay-heading{background:linear-gradient(114deg,#fffefa 30%,#fff8e9 72%,#fce9d8)}
+.yb[data-scene=sun] .bay-coast{filter:saturate(.7) sepia(.32)}
+.bay-seal,.account-initial,.bay-row .tile-icon{
+  display:grid;place-items:center;flex:none;background:#fff;color:#205be3;
+  width:51px;height:51px;border-radius:16px;box-shadow:var(--gloss)
+}
+.bay-seal img,.bay-seal svg{width:28px;height:28px}
+.account-initial{
+  color:#fff;background:linear-gradient(145deg,#5ba6fc,#235be6 63%,#2a4fd8);
+  border-radius:50%;font:680 22px var(--ui);box-shadow:inset 0 1px 1px #ffffff70,0 3px 8px #285ae431
+}
+.bay-seal:has(.account-initial){border-radius:50%}
+.bay-titles,.bay-row>span:not(.account-initial),.shelf-settings button{min-width:0}
+.bay-titles small{display:block;line-height:1.5;font-size:12px;font-weight:540;letter-spacing:.02em;color:var(--bay-sub)}
+.yb .hub-dialog .bay-heading h2{
+  font-size:23px;line-height:1.35;margin:3px 0 0;color:var(--bay-title);font-weight:690;
+  letter-spacing:-.032em;overflow-wrap:anywhere;text-shadow:0 1px 12px #fff
+}
+.yb .hub-dialog p{color:var(--bay-text);font-size:14px;line-height:1.78}
+.yb .hub-dialog h3{color:var(--bay-title)}
+.yb .hub-dialog .dialog-actions{display:flex;margin-top:22px;gap:10px}
+.yb .hub-dialog .dialog-actions button,.yb .hub-dialog .dialog-actions .primary{
+  min-height:45px;border-radius:25px;font-size:14px;padding-inline:19px;gap:9px;
+  transition:transform .17s var(--snap),background-color .2s
+}
+.yb .hub-dialog .dialog-actions .secondary{background:var(--bay-row);color:var(--bay-text);border:1px solid var(--bay-line)}
+.yb .hub-dialog .dialog-actions svg{width:17px;height:17px}
+.yb .hub-dialog .dialog-actions button:active:not(:disabled){transform:scale(.975)}
+.yb .hub-dialog .shelf-settings{gap:3px;margin:-9px -10px}
+.yb .hub-dialog .shelf-settings button{height:52px;padding:0 12px;border-radius:13px}
+.shelf-settings button:first-child{border-bottom:1px solid var(--bay-line)}
+.shelf-settings .account-initial{width:28px;height:28px;font-size:14px;margin-left:-4px}
+.shelf-settings [role=switch] small{margin-left:auto}
+.yb .hub-dialog .source-switch{margin-bottom:22px;gap:3px;background:#eaf1f9;box-shadow:inset 0 0 0 1px var(--bay-line);padding:4px}
+.yb .hub-dialog .source-switch button{min-height:43px;font-size:14px;flex:1;gap:7px;padding-inline:6px}
+.yb .hub-dialog .source-switch button svg{width:17px;height:17px}
+.yb .hub-dialog .bay-field{display:block;position:relative;margin:19px 0 0}
+.yb .hub-dialog .bay-field span{
+  position:absolute;top:0;left:12px;padding:0 6px;background:var(--surface);transform:translateY(-50%);
+  font-size:12px;font-weight:560;color:var(--bay-sub);transition:color .18s
+}
+.yb .hub-dialog .bay-field input{
+  width:100%;height:58px;padding:6px 15px 2px 42px;font-size:15px;line-height:1.45;color:var(--bay-title);
+  background:var(--surface);border-radius:14px;border:1px solid #8ba0bf70;transition:border-color .2s,box-shadow .2s
+}
+.yb .hub-dialog .bay-field input:not(:placeholder-shown){padding-right:43px}
+.yb .hub-dialog .bay-field input::placeholder{color:var(--bay-sub);font-size:14px;opacity:.88}
+.bay-field>svg{position:absolute;left:15px;top:22px;width:17px;height:17px;color:var(--bay-sub)}
+.yb .hub-dialog .bay-field .icon{position:absolute;top:7px;right:4px;width:44px;height:44px;color:var(--bay-sub)}
+.yb .hub-dialog .bay-field:focus-within :is(span,svg){color:var(--bay-ink)}
+.yb .hub-dialog .bay-field input:focus{border-color:var(--bay-ink);box-shadow:0 0 0 3px #225be312;outline:none}
+.yb .hub-dialog .bay-hint,.yb .hub-dialog .identity-note{font-size:13px;color:var(--bay-sub);margin:9px 2px 17px}
+.bay-row,.access-list>div,.repo-pass>div,.credential-note,.connected-ok,.return-action,.identity-state,.identity-state span{
+  display:flex;align-items:center;gap:12px
+}
+.bay-row,.repo-pass,.access-list{
+  width:100%;padding:15px;border-radius:16px;background:var(--bay-row);border:1px solid var(--bay-line);
+  text-align:left;justify-content:flex-start;color:var(--bay-title)
+}
+.bay-row{min-height:74px;transition:box-shadow .2s,border-color .2s,background .2s}
+.bay-row:hover{border-color:#235be444;box-shadow:0 4px 13px #23486a0d}
+.bay-row .tile-icon,.bay-row .account-initial{width:36px;height:36px;margin-right:2px;font-size:17px}
+.bay-row .tile-icon{padding:7px;border-radius:12px}
+.bay-row>svg:last-child{margin-left:auto;color:var(--bay-sub);width:17px;height:17px}
+.bay-row b,.access-list b{font-weight:610;font-size:14px}
+.bay-row small,.access-list small{display:block;color:var(--bay-sub);font-size:12.5px;line-height:1.55;margin-top:2px}
+.access-list{display:grid;gap:17px;margin:15px 0 9px}
+.access-list>div>svg{width:20px;height:20px;color:var(--bay-ink);margin-inline:2px 3px}
+.yb .hub-dialog .inline-link{color:var(--bay-ink);min-height:39px;font-size:13.5px}
+.yb .hub-dialog .inline-link svg{width:14px;height:14px}
+.identity-state{color:var(--success);font-size:13px;justify-content:space-between;margin:-14px 0 3px}
+.identity-state span,.connected-ok,.credential-note{gap:7px}
+.identity-state .icon{width:44px;height:44px}
+.identity-state svg,.connected-ok svg,.credential-note svg,.repo-pass svg,.hub-dialog .repo-warning svg{width:17px;height:17px;flex:none}
+.credential-note,.connected-ok{font-size:12.5px;line-height:1.6;margin-top:12px;color:var(--bay-sub)}
+.connected-ok,.credential-note svg{color:var(--success)}
+.yb .hub-dialog .disconnect{color:var(--danger);margin-right:auto;padding:0 6px}
+.yb .hub-dialog .disconnect:hover{background:#d83d5309}
+.return-action{color:var(--bay-ink);font-size:13px;margin:12px auto -10px;gap:6px;height:40px}
+.return-action svg{width:15px;height:15px}
+.repo-pass>div:first-child{font-size:17px;overflow-wrap:anywhere}
+.repo-pass>div:first-child>svg{width:22px;height:22px}
+.repo-pass .checked-repo{display:flex;margin-left:auto;color:var(--success)}
+.repo-pass>div+div{flex-wrap:wrap;gap:12px;border-top:1px dashed var(--bay-line);margin-top:14px;padding-top:13px}
+.repo-pass>div+div span{display:flex;align-items:center;gap:5px;color:var(--bay-sub);font-size:13px;overflow-wrap:anywhere}
+.repo-pass+p{margin-top:16px}
+.yb .hub-dialog .search-empty{text-align:center;padding:22px 12px}
+.yb .hub-dialog .shelf-search{border-radius:14px}
+.yb .hub-dialog .shelf-results{max-height:min(41vh,424px)}
+.yb .hub-dialog .repo-path{font-size:17px;font-weight:600}
+.yb .hub-dialog progress{accent-color:var(--bay-ink);height:10px;border-radius:100px;overflow:hidden;margin:5px auto 8px}
+.yb .hub-dialog progress::-webkit-progress-bar{background:var(--bay-row)}
+.yb .hub-dialog progress::-webkit-progress-value{background:linear-gradient(90deg,#538ffd,#225be3);transition:width .2s}
+[data-theme=dark] .yb .hub-dialog{
+  --bay-title:#ebf3ff;--bay-text:#ccd9ed;--bay-sub:#a5b8d5;--bay-ink:#96baff;--bay-row:#26344c;--bay-line:#ffffff21
+}
+[data-theme=dark] .yb .hub-dialog .bay-heading{background:linear-gradient(125deg,#1d2943,#283d5b)}
+[data-theme=dark] .yb .hub-dialog .bay-heading h2{text-shadow:none}
+[data-theme=dark] .yb .hub-dialog .bay-coast{opacity:.28}
+@media(max-width:500px){
+  .bay-heading{min-height:97px;gap:11px;margin-bottom:18px;padding-right:47px}
+  .bay-heading .bay-seal,.bay-heading .account-initial{width:43px;height:43px}
+  .bay-coast{opacity:.68}
+  .yb .hub-dialog .bay-heading h2{font-size:20px}
+  .yb .hub-dialog .dialog-actions{gap:7px}
+  .yb .hub-dialog .dialog-actions button{padding-inline:12px;font-size:13.5px}
+  .yb .hub-dialog .dialog-actions .disconnect{padding-inline:0}
+  .yb .hub-dialog .source-switch button{font-size:13px;padding-inline:3px;gap:5px}
+  .bay-row,.access-list{padding:12px;gap:11px}
+  .yb .hub-dialog .bay-field input::placeholder{font-size:12px}
+}
+@media(max-width:355px){
+  .yb .hub-dialog{--inset:14px}
+  .yb .hub-dialog .dialog-actions{gap:6px}
+  .yb .hub-dialog .dialog-actions button{padding-inline:10px}
+  .yb .hub-dialog .bay-field input:placeholder-shown{padding-right:5px;padding-left:32px}
+  .yb .hub-dialog .bay-field>svg{left:10px;width:15px}
+  .yb .hub-dialog .bay-field input::placeholder{font-size:11.5px}
+  .yb .hub-dialog .account-actions .disconnect svg{display:none}
+  .yb .hub-dialog .source-switch button svg{display:none}
+}
+@media(max-height:510px){
+  .yb .hub-dialog{--inset:15px;max-height:calc(var(--screen) - 14px)}
+  .bay-heading{min-height:68px;padding-block:12px;margin-bottom:14px}
+  .bay-heading .bay-seal,.bay-heading .account-initial{width:38px;height:38px}
+  .yb .hub-dialog .bay-heading h2{font-size:18px;margin-top:0}
+  .yb .hub-dialog .source-switch{margin-bottom:14px}
+  .yb .hub-dialog .dialog-actions{margin-top:13px}
+}
+.repo-mini{display:block;width:31px;height:42px;position:relative;flex:none;margin-inline:5px 7px;
+  border-radius:2px 5px 5px 2px;box-shadow:0 1px 2px #16264233,0 4px 6px -1px #243d602d}
+.hub-dialog .repo-options button.selected{background:var(--tint);color:var(--bay-ink)}
+.hub-dialog .repo-options button{min-height:58px;padding-block:8px}
+.hub-dialog .repo-options small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hub-dialog .repo-options .one-line{min-width:0}
+.hub-dialog .repo-options button:hover{background:var(--bay-row)}
+.hub-dialog .switcher-actions button{min-height:44px;border-radius:22px}
+.yb .hub-dialog .shelf-results .search-item>button:first-child{min-height:61px}
+[data-theme=dark] .yb .hub-dialog .source-switch{background:var(--bay-row)}
+[data-theme=dark] .yb .hub-dialog .source-switch button:not([aria-pressed=true]){color:var(--ink)}

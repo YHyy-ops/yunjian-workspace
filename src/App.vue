@@ -1,6 +1,6 @@
 <script setup>
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, provide} from 'vue'
-import { ArrowLeft, GitBranch, BookOpen, ArrowDownUp, Sun, Moon, Pin, PinOff, IndentIncrease, IndentDecrease, FolderOpen, ChevronsUpDown, PanelLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Clock3, History,
+import { ArrowLeft, GitBranch, BookOpen, ArrowDownUp, Sun, Moon, Bookmark, BookmarkMinus, PanelLeftClose, IndentIncrease, IndentDecrease, FolderOpen, ChevronsUpDown, PanelLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Clock3, History,
   Download, FileInput, RotateCw, Search, Ellipsis, Columns2, PencilLine, Eye, Save, X, FilePlus2, Check,
   Heading, Bold, Italic, List, Link2, Image as ImageIcon, Sigma, Code, TextQuote, Undo2, Redo2, CloudCheck,
   CloudUpload, CloudOff, LoaderCircle, CircleHelp, ListTree, FileQuestion, ZoomIn, ZoomOut, CircleAlert,
@@ -11,6 +11,7 @@ import Segmented from './Segmented.vue'
 import SplitHandle from './SplitHandle.vue'
 import {two} from './books'
 import {capture,turnLeaf} from './pageTurn'
+import {bookmarkTransition,reveal,tween} from './motion'
 import './writing.css'
 import Sidebar from './Sidebar.vue'
 import GitSync from './GitSync.vue'
@@ -23,6 +24,7 @@ import {renderDoc} from './markdown'
 
 const props=defineProps({project:{type:Object,required:true},dark:Boolean,book:Object,start:Object})
 const emit=defineEmits(['home','switcher','theme','view','cover'])
+const workspaceRoot=ref()
 const client=scope(props.project)
 provide('workspace',client)
 const {api,get,store,endpoint}=client
@@ -76,7 +78,27 @@ async function syncFiles(){
   if(first)await openDoc({path:first.path},'replace')
   else{noFiles.value=true;last.value='';store('last',null);document.title=props.project.name+' · 云笺 Workspace'}
 }
-const width=ref(innerWidth), narrow=computed(()=>width.value<980), sidebarOpen=ref(false)
+// Keep the wide-screen preference separate from a temporary drawer. An IME
+// resize must not close the drawer, reset the split or overwrite that preference.
+const width=ref(innerWidth), narrow=computed(()=>width.value<950)
+const docked=ref(get('sidebar',true)!==false), drawer=ref(false)
+const sidebarOpen=computed({
+  get:()=>!directory.value&&!focused.value&&(narrow.value?drawer.value:docked.value),
+  set:value=>{
+    if(narrow.value)drawer.value=value
+    else {docked.value=value;store('sidebar',value)}
+  }
+})
+const overlay=computed(()=>narrow.value&&sidebarOpen.value)
+const sideButton=ref(), documentBox=ref(), pageWidth=ref(0)
+let pageObserver
+watch(documentBox,box=>{
+  pageObserver?.disconnect()
+  if(!box)return
+  pageWidth.value=box.clientWidth
+  pageObserver=new ResizeObserver(()=>{pageWidth.value=box.clientWidth})
+  pageObserver.observe(box)
+},{flush:'post'})
 const side=ref(), reader=ref(), editor=ref(), pdf=ref(), dialog=ref(), moreButton=ref(), filenameInput=ref(), findInput=ref()
 const files=shallowRef([]), branch=ref(''), doc=shallowRef(null), text=ref(''), mode=ref('read')
 const connected=ref(true), busy=ref(false), refreshing=ref(false), saving=ref(false), changed=ref(false)
@@ -88,12 +110,14 @@ const dirty=computed(()=>hasText.value && text.value!==doc.value.text)
 const dimensions=computed(()=>new Map(files.value.filter(f=>f.width).map(f=>[f.path,f])))
 const pins=computed(()=>shortcuts(files.value,pinned.value).map(f=>({...f,
   title:props.project.labels?.[f.path]||f.title})))
-function pin(){
-  const already=pinned.value.includes(path.value)
-  pinned.value=already?pinned.value.filter(p=>p!==path.value):[path.value,...pinned.value]
-  store('pins',pinned.value)
+function pin(file=path.value){
+  if(!file)return
+  const already=pinned.value.includes(file)
+  const next=already?pinned.value.filter(p=>p!==file):[file,...pinned.value]
   more.value=false
-  alertUser(already?'已从快捷访问移除':'已加入快捷访问')
+  if(!store('pins',next))return alertUser('书签未保存，请检查本机空间','error')
+  pinned.value=next
+  alertUser(already?'已移除书签':'已添加书签')
 }
 const paired=computed(()=>files.value.find(f=>f.path===path.value.replace(markdown.value?/\.md$/i:/\.pdf$/i,markdown.value?'.pdf':'.md') && f.path!==path.value))
 const dirs=computed(()=>{
@@ -108,11 +132,32 @@ const actions=[
   ['italic','斜体',Italic],['list','列表',List],['quote','引用',TextQuote],['link','链接',Link2],
   ['image','图片',ImageIcon],['math','公式',Sigma],['code','行内代码',Code]
 ]
+// Measure the actual toolbar, including a dragged split and a docked sidebar.
+// Keep actions whole and leave one touch target for the complete format sheet.
+const tools=ref(), toolWidth=ref(0)
+watch(tools,(el,_,cleanup)=>{
+  if(!el)return
+  const observer=new ResizeObserver(([entry])=>{toolWidth.value=entry.contentRect.width})
+  observer.observe(el)
+  cleanup(()=>observer.disconnect())
+},{flush:'post'})
+const formats=actions.slice(2)
+const slots=computed(()=>Math.max(1,Math.floor(toolWidth.value/39)))
+const compact=computed(()=>markdown.value&&slots.value<formats.length)
+const visibleActions=computed(()=>markdown.value
+  ? compact.value?formats.slice(0,slots.value-1):formats
+  : actions.slice(0,2))
+function insertFormat(key){
+  hide()
+  format(key)
+}
 const symbols=['()','[]','{}','<>','""',"''",':',';','=','/','_','+','-']
 const modes=computed(()=>[
   ['edit','写作',PencilLine],...(width.value>=680?[['split','分栏',Columns2]]:[]),['read','阅读',BookOpen]
 ])
 const ratio=ref(Math.max(32,Math.min(68,Number(get('split',50))||50)))
+const minSplit=computed(()=>Math.min(50,Math.max(32,34000/(pageWidth.value||width.value))))
+const split=computed(()=>Math.min(100-minSplit.value,Math.max(minSplit.value,ratio.value)))
 const leading=ref([1.65,1.9,2.15].includes(get('leading'))?get('leading'):1.9)
 const panes=ref(), failedPhoto=ref(null), editMode=ref(get('write-mode','split'))
 const picturePaths=computed(()=>new Set(files.value.filter(f=>f.kind==='image').map(f=>f.path)))
@@ -126,7 +171,7 @@ function setPhotoLayout(value) {
 }
 const lead=computed(()=>photoLayout.value==='book'&&markdown.value&&mode.value==='read'&&rendered.value.lead?.path!==failedPhoto.value?rendered.value.lead:null)
 const chapterCode=computed(()=>two(chapter.value+1)+' / '+two(chapters.value.length))
-const spread=computed(()=>!!lead.value&&width.value-(sidebarOpen.value&&!narrow.value?310:0)>=680)
+const spread=computed(()=>!!lead.value&&(pageWidth.value||width.value)>=680)
 const changeCount=computed(()=>Object.keys(badges.value).length)
 let swipe=null
 function startSwipe(e) {
@@ -152,7 +197,7 @@ function turn(direction){
   })
 }
 function resizeSplit(v) {
-  ratio.value=Math.max(32,Math.min(68,v))
+  ratio.value=Math.max(minSplit.value,Math.min(100-minSplit.value,v))
   nextTick(()=>{editor.value?.updateSize();reader.value?.measure()})
 }
 function setLeading(v) {
@@ -160,7 +205,7 @@ function setLeading(v) {
   store('leading',v)
   nextTick(()=>reader.value?.measure())
 }
-const docReload=ref(0), wasEditing=ref(false)
+const docReload=ref(0), wasEditing=ref(false), readProgress=ref(null)
 const previous=ref([]),next=ref([]),currentLine=ref(1),pdfPage=ref(1),pdfOutline=shallowRef([]),imgZoom=ref(1),imgError=ref(false)
 const rendered=shallowRef({html:'',headings:[]})
 const headings=computed(()=>{
@@ -180,7 +225,7 @@ const backups=ref([]), restored=ref(null), pendingDraft=ref(null), draftOK=ref(t
 const findOpen=ref(false), term=ref(''), findNum=ref(0),findTotal=ref(0)
 const timedTerm=ref('')
 let toastTimer,saveTimer,drawTimer,findTimer,savePositionTimer,syncTimer,checkTimer
-let pending=null, opening=0, lastSync='', restoreSide=false
+let pending=null, opening=0, lastSync=''
 const setupError=ref(''), missing=ref('')
 
 function alertUser(info,status='ok'){
@@ -203,9 +248,10 @@ function hide(){
   modal.value='';formError.value='';pending=null
 }
 function toggleSidebar(){
-  sidebarOpen.value=!sidebarOpen.value
-  if(sidebarOpen.value)focused.value=false
-  nextTick(()=>{editor.value?.updateSize();reader.value?.measure()})
+  const open=!sidebarOpen.value
+  focused.value=false
+  sidebarOpen.value=open
+  if(!open&&narrow.value)nextTick(()=>sideButton.value?.focus({preventScroll:true}))
 }
 function sideTab(name){
   focused.value=false
@@ -214,11 +260,23 @@ function sideTab(name){
   nextTick(()=>side.value?.[name]())
 }
 function toggleFocus(){
+  drawer.value=false
   focused.value=!focused.value
-  if(focused.value){restoreSide=sidebarOpen.value;sidebarOpen.value=false}
-  else sidebarOpen.value=!narrow.value && restoreSide
-  nextTick(()=>{reader.value?.measure();editor.value?.updateSize()})
 }
+watch(narrow,()=>{drawer.value=false})
+watch([sidebarOpen,focused],([open])=>{
+  if(directory.value || !documentBox.value)return
+  const at=reader.value?.position()
+  const sheet=documentBox.value
+  nextTick(()=>{
+    if(sheet!==documentBox.value)return
+    editor.value?.updateSize()
+    if(!narrow.value){
+      reader.value?.restore(at)
+      tween(sheet,[{transform:'translateX('+(open?-12:12)+'px)'},{transform:'none'}],215)
+    }
+  })
+})
 function format(key){editor.value?.command(key)}
 function adjust(by){
   fontSize.value=by?Math.max(15,Math.min(24,fontSize.value+by)):17
@@ -289,7 +347,9 @@ function snapshot(){
   return {path:path.value,mode:mode.value,line:currentLine.value,page:pdfPage.value,y:reader.value?.y()}
 }
 function storePosition(){
-  if(doc.value&&!busy.value)store('pos:'+path.value,{line:currentLine.value})
+  if(!doc.value||busy.value)return
+  const pos=mode.value==='edit'?null:reader.value?.position()
+  store('pos:'+path.value,{line:currentLine.value,pos})
 }
 function move(from,line){
   if(lastSync && lastSync!==from)return
@@ -304,33 +364,57 @@ function move(from,line){
   else if(Math.abs((editor.value?.currentLine()||0)-line)>1)editor.value?.jump(line)
   syncTimer=setTimeout(()=>lastSync='',140)
 }
-function goto(line,focus=false){
+function goto(line,focus=false,highlight=false){
   if(!line)return
   currentLine.value=line
   lastSync='both'
   clearTimeout(syncTimer)
-  if(mode.value!=='edit')reader.value?.jump(line)
+  if(mode.value!=='edit')reader.value?.jump(line,highlight)
   if(mode.value!=='read')editor.value?.jump(line,focus)
-  syncTimer=setTimeout(()=>lastSync='',180)
+  syncTimer=setTimeout(()=>lastSync='',highlight?340:180)
 }
 function jump(entry){
   if(narrow.value)sidebarOpen.value=false
   if(kind.value==='pdf')pdf.value?.go(entry.page)
-  else goto(entry.line,mode.value==='edit')
+  else goto(entry.line,mode.value==='edit',true)
 }
 async function changeMode(to){
   if(!markdown.value || mode.value===to)return
+  const from=mode.value
+  const at=from!=='edit'?reader.value?.position():null
   const line=currentLine.value
+  const initial=!wasEditing.value
   if(to==='split'&&width.value<680)to='edit'
-  if(to==='split'&&width.value<1230)sidebarOpen.value=false
   if(to!=='edit')draw()
   if(to!=='read'){editMode.value=to;store('write-mode',to)}
   closeFind()
   if(to!=='read')wasEditing.value=true
   mode.value=to
+  props.book?.rememberView(to)
   await nextTick()
   editor.value?.updateSize()
-  goto(line,to==='edit')
+  if(to!==mode.value || !doc.value)return
+  goto(line,to==='edit'&&initial)
+  if(at&&to!=='edit')reader.value?.restore(at)
+  if(to==='edit'&&!initial)editor.value?.refocus()
+  const box=documentBox.value
+  if(!box)return
+  // Slide only the changing pane. Selection, undo history and IME state live
+  // in the same CodeMirror instance between all three modes.
+  const left=box.querySelector('.source'),right=box.querySelector('.reading-view')
+  if(to==='split'){
+    const dx=left?.offsetWidth||0
+    reveal(from==='read'?left:right,from==='read'?-16:16,0,210)
+    tween(box.querySelector('.split-handle'),[
+      {transform:'translateX('+(from==='read'?-dx:box.clientWidth-dx)+'px)',opacity:.2},
+      {transform:'none',opacity:1}
+    ],210)
+  }else{
+    const pane=to==='edit'?left:right
+    const dx=to==='edit'?-14:14
+    if(from==='split')tween(pane,[{transform:'translateX('+dx+'px)'},{transform:'none'}],210)
+    else reveal(pane,dx,0,210)
+  }
 }
 async function save(){
   if(!dirty.value)return true
@@ -477,7 +561,8 @@ async function openDoc(target,nav='new',discard=false){
     imgZoom.value=1;imgError.value=false;changed.value=false
     const pdfAnchor=Number(target.anchor?.match(/page=(\d+)/)?.[1])
     pdfPage.value=pdfAnchor||target.page||get('page:'+at,1)
-    const line=target.line||get('pos:'+at)?.line||1
+    const saved=get('pos:'+at)
+    const line=target.line||saved?.line||1
     currentLine.value=line
     mode.value=data.kind==='md'?(target.mode || (matched?'edit':'read')):data.kind==='text'?'edit':'read'
     if(mode.value==='split'&&width.value<680)mode.value='edit'
@@ -485,17 +570,23 @@ async function openDoc(target,nav='new',discard=false){
     draw()
     if(matched)alertUser('已恢复上次未保存的草稿')
     if(discard||draft?.text===data.text)cache(false)
+    const travel=directory.value&&bookmarkTransition(workspaceRoot.value)
     directory.value=false
     last.value=at
     store('last',at)
     store('last-read-only',!data.writable)
+    props.book?.rememberView(mode.value)
+    readProgress.value=null
     noFiles.value=false
     document.title=base(at)+' · '+props.project.name+' · 云笺 Workspace'
     setupError.value=''
     await nextTick()
+    if(travel)travel()
+    else reveal(workspaceRoot.value.querySelector('.writing-sheet'),0,5)
     if(target.anchor && (data.kind==='md'||word.value))await openAnchor(target.anchor)
     else if(firstText||word.value){
       goto(line)
+      if(!target.line && saved?.pos && mode.value!=='edit')reader.value?.restore(saved.pos)
       if(target.y!=null && mode.value!=='edit')reader.value?.setY(target.y)
     }
     if(pendingDraft.value)show('stale')
@@ -513,7 +604,9 @@ function openEntry(item,edit=false){
 function resume() {
   const current=files.value.find(f=>f.path===last.value)
   const first=current||pins.value[0]||entryFile(files.value)
-  if(first)return openEntry(first,!!current&&props.start.mode!=='file')
+  // A readable Markdown document can also be edited. Resume the last
+  // activity, while a matching unsaved draft always takes priority.
+  if(first)return openEntry(first,!!current&&props.start.mode!=='file'&&get('last-view')!=='read')
   directory.value=true
   noFiles.value=true
 }
@@ -524,11 +617,12 @@ async function reloadDirectory(notify=false){
 }
 function showDirectory(){
   guard(()=>{
+    const travel=bookmarkTransition(workspaceRoot.value)
     storePosition()
     closeFind()
     more.value=false
     focused.value=false
-    sidebarOpen.value=false
+    drawer.value=false
     previous.value=[];next.value=[]
     clearTimeout(drawTimer)
     clearTimeout(saveTimer)
@@ -537,6 +631,7 @@ function showDirectory(){
     directory.value=true
     document.title=props.project.name+' · 云笺 Workspace'
     reloadDirectory()
+    if(travel)nextTick(travel)
   })
 }
 async function init(){
@@ -675,7 +770,7 @@ function keys(e){
   if(e.key==='Escape'){
     if(more.value)more.value=false
     else if(findOpen.value)closeFind()
-    else if(sidebarOpen.value&&narrow.value)sidebarOpen.value=false
+    else if(overlay.value)toggleSidebar()
     else if(focused.value)toggleFocus()
   }
   if(e.defaultPrevented || !(e.metaKey||e.ctrlKey))return
@@ -687,8 +782,10 @@ function keys(e){
 }
 function outside(e){if(!moreButton.value?.contains(e.target))more.value=false}
 function layout(){
+  const rotating=width.value!==innerWidth
+  const at=rotating&&reader.value?.position()
   width.value=innerWidth
-  if(narrow.value)sidebarOpen.value=false
+  if(at)nextTick(()=>reader.value?.restore(at))
   if(width.value<680&&mode.value==='split')changeMode('edit')
   const vv=window.visualViewport
   if(vv && vv.scale<=1.01){
@@ -727,7 +824,7 @@ function leave(cb){
 function back(){
   if (more.value) {more.value=false;return true}
   if (findOpen.value) {closeFind();return true}
-  if (sidebarOpen.value) {toggleSidebar();return true}
+  if (overlay.value) {toggleSidebar();return true}
   if (focused.value) {toggleFocus();return true}
   if(directory.value)return contents.value?.back()||false
   if(kind.value==='image'&&previous.value.length){historyMove();return true}
@@ -737,6 +834,7 @@ function back(){
 defineExpose({leave,back})
 onBeforeUnmount(()=>{
   opening++
+  pageObserver?.disconnect()
   clearInterval(checkTimer)
   for(const timer of [toastTimer,saveTimer,drawTimer,findTimer,savePositionTimer,syncTimer])clearTimeout(timer)
   window.removeEventListener('keydown',keys)
@@ -752,21 +850,21 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
- <div class="workspace" :class="{'git-active':syncOpen,'side-open':sidebarOpen,'zen':focused}" :style="{'--font':fontSize+'px','--split':ratio+'%','--leading':leading}">
+ <div ref="workspaceRoot" class="workspace" :class="{'git-active':syncOpen,'side-open':sidebarOpen,'zen':focused}" :style="{'--font':fontSize+'px','--split':split+'%','--leading':leading}">
   <BookDirectory v-if="directory&&book" ref="contents" :book="book" :files="files" :last="last" :badges="badges"
     :loading="refreshing" :busy="busy||saving" :error="setupError" @error="alertUser($event,'error')" @home="emit('home')"
     @git="openGit" @new="newDoc(false)" @import="importFile" @resume="resume" @refresh="reloadDirectory(true)"
     @cover="emit('cover',$event)" @open="openEntry"/>
   <template v-else>
-  <div class="shade"  v-if="narrow && sidebarOpen" @click="toggleSidebar"></div>
-  <Sidebar @sync="openGit" :project="project" :dark="dark" @theme="emit('theme')" @home="emit('home')" @switcher="emit('switcher')" ref="side" v-show="sidebarOpen" :visible="sidebarOpen" :current="path" :pins="pins" :files="files" :branch="branch"
-    :outline="headings" :active="active" :isPdf="kind==='pdf'" :online="connected" :refreshBusy="refreshing" :dirty="dirty"
-    @toggle="toggleSidebar" @open="go" @refresh="refresh(true)" @create="newDoc(false)" @help="show('help')" @jump="jump"/>
-  <main class="workspace-main writing-room" :class="{'has-photo':!!lead,'two-leaves':spread}" :data-mode="mode" :data-kind="kind" :inert="narrow && sidebarOpen ? '' : undefined">
-    <header class="toolbar">
+  <main class="workspace-main writing-room" :class="{'has-photo':!!lead,'two-leaves':spread}" :data-mode="mode" :data-kind="kind">
+    <header class="toolbar" :inert="overlay?'':undefined">
       <button class="icon repo-home" title="返回目录" aria-label="返回目录" @click="showDirectory"><ArrowLeft/></button>
+      <button class="icon open-sidebar" ref="sideButton" @click="toggleSidebar" :aria-expanded="sidebarOpen" aria-controls="navigator"
+        :aria-label="sidebarOpen?'收起侧边栏':'打开文件和大纲'" :title="sidebarOpen?'收起侧边栏':'打开文件和大纲'">
+        <PanelLeftClose v-if="sidebarOpen"/><PanelLeft v-else/>
+      </button>
       <div class="current-doc">
-        <button class="title-button" :title="path+' · 文件与大纲'" @click="toggleSidebar" aria-label="打开文件和大纲" :aria-expanded="sidebarOpen">
+        <button class="title-button" :title="path+' · 切换仓库'" @click="emit('switcher')" aria-label="切换仓库">
           <span class="jb-slab" v-if="book"><BookCover :book="book" mini/></span>
           <span class="doc-label"><small class="one-line">{{project.name}}</small><b class="one-line">{{fileTitle||'目录'}}</b></span>
           <i v-if="dirty" class="dot-mark"></i><ChevronDown :size="14"/>
@@ -785,6 +883,7 @@ onBeforeUnmount(()=>{
         title="保存到本机 (⌘/Ctrl S)" aria-label="保存">
         <LoaderCircle v-if="saving" class="spin"/><Save v-else/><span>保存</span>
       </button>
+      <button v-else-if="markdown&&canWrite" class="jb-sub save-doc set-type" aria-label="排版设置" title="排版设置" @click="show('typography')"><b>Aa</b><span>排版</span></button>
       <a v-else-if="!canWrite&&doc" class="jb-sub save-doc export-doc" :href="endpoint('download',path)" title="导出原文件" aria-label="导出原文件" download>
         <Download/><span>导出</span>
       </a>
@@ -794,11 +893,12 @@ onBeforeUnmount(()=>{
           <div class="menu-info" v-if="doc"><strong>{{base(path)}}</strong><small>{{size(doc.size)}} · {{date(doc.modified)}}</small></div>
           <button @click="showDirectory"><BookOpen/>返回目录</button>
           <button @click="more=false;emit('home')"><ArrowLeft/>返回我的仓库</button>
+          <button @click="more=false;refresh(true)" :disabled="refreshing"><RotateCw :class="{spin:refreshing}"/>刷新文件列表</button>
           <button @click="sideTab('locate')"><PanelLeft/>定位当前文件</button>
           <button v-if="previous.length" @click="historyMove(true)"><ChevronLeft/>上一个位置</button>
           <button v-if="next.length" @click="historyMove(false)"><ChevronRight/>下一个位置</button>
           <button @click="openGit"><ArrowDownUp/>Git 同步与提交</button>
-          <button v-if="doc" @click="pin"><PinOff v-if="pinned.includes(path)"/><Pin v-else/>{{pinned.includes(path)?'从快捷访问移除':'加入快捷访问'}}</button>
+          <button v-if="doc" @click="pin()"><BookmarkMinus v-if="pinned.includes(path)"/><Bookmark v-else/>{{pinned.includes(path)?'移除文件书签':'添加文件书签'}}</button>
           <button v-if="canWrite||word" @click="openFind"><Search/>在文中查找<kbd>⌘ F</kbd></button>
           <button v-if="paired" @click="go(paired.path)"><FileIcon :file="paired"/>{{markdown?'查看配套 PDF':'打开 Markdown 原稿'}}</button>
           <button @click="sideTab('showOutline')" v-if="markdown||kind==='pdf'||(word&&headings.length)"><ListTree/>查看大纲</button>
@@ -831,15 +931,25 @@ onBeforeUnmount(()=>{
       <button class="icon" @click="findStep(true)" aria-label="下一个匹配"><ChevronDown/></button>
       <button class="icon" @click="closeFind" aria-label="关闭查找"><X/></button>
     </div>
+    <div class="desk-area" :class="{'with-dock':sidebarOpen&&!narrow}">
+      <Transition name="scrim"><div class="shade" v-if="overlay" @click="toggleSidebar"></div></Transition>
+      <Transition name="rail">
+        <Sidebar ref="side" v-show="sidebarOpen" :visible="sidebarOpen" :overlay="narrow" :mode="mode"
+          :current="path" :pins="pins" :files="files" :branch="branch" :outline="headings" :active="active"
+          :isPdf="kind==='pdf'" :online="connected" :dirty="dirty" @sync="openGit" @pin="pin"
+          @toggle="toggleSidebar" @open="go" @create="newDoc(false)" @jump="jump"/>
+      </Transition>
+      <div class="desk-document" ref="documentBox" :inert="overlay?'':undefined">
     <template v-if="doc">
       <section v-if="hasText||word" class="writing-sheet" :class="{'is-split':mode==='split'}">
         <div class="format-row" v-if="mode!=='read'&&canWrite">
         <div class="edit-bar" :class="{coding:!markdown}">
-          <div class="edit-tools">
-            <template v-for="[key,title,icon] of (markdown?actions.slice(2):actions.slice(0,2))" :key="key">
-              <span v-if="key==='link'&&markdown" class="sep"></span>
+          <div class="edit-tools" ref="tools" :class="{'md-tools':markdown}">
+            <template v-for="[key,title,icon] of visibleActions" :key="key">
+              <span v-if="key==='link'&&markdown&&toolWidth>=390" class="sep"></span>
               <button class="icon" :title="title" :aria-label="title" @mousedown.prevent @click="format(key)"><component :is="icon"/></button>
             </template>
+            <button v-if="compact" class="icon" aria-label="更多格式" title="更多格式" aria-haspopup="dialog" @mousedown.prevent @click="show('formats')"><Ellipsis/></button>
             <template v-if="!markdown">
               <span class="sep"></span>
               <button class="icon" title="减少缩进" aria-label="减少缩进" @mousedown.prevent @click="format('outdent')"><IndentDecrease/></button>
@@ -860,7 +970,7 @@ onBeforeUnmount(()=>{
           <Editor v-if="canWrite && (mode!=='read'||wasEditing)" v-show="mode!=='read'" ref="editor" :initial="text" :path="path" :markdown="markdown"
             @edit="edit" @save="save" @find="openFind" @move="move('editor',$event)"/>
           <div v-else-if="!canWrite&&!word" class="reading-view"><pre class="plain-text">{{text}}</pre></div>
-          <SplitHandle v-if="mode==='split'" :ratio="ratio" @change="resizeSplit" @finish="store('split',ratio)"/>
+          <SplitHandle v-if="mode==='split'" :ratio="split" :minimum="minSplit" @change="resizeSplit" @finish="store('split',ratio)"/>
           <div v-if="lead&&spread" class="photo-page">
             <button class="large-plate" aria-label="查看插图" @click="go(lead.path)">
               <img :src="endpoint('image',lead.path)" :alt="lead.alt||base(lead.path)" @error="failedPhoto=lead.path">
@@ -868,7 +978,7 @@ onBeforeUnmount(()=>{
             <button class="caption-line" @click="go(lead.path)"><small>FIG. 01</small><span class="one-line">{{lead.alt||base(lead.path)}}</span><Maximize :size="16"/></button>
           </div>
           <Reader v-if="markdown||word" :word="word?doc:undefined" v-show="mode!=='edit'" ref="reader" :html="rendered.html" :term="mode==='edit'?'':timedTerm"
-            @open="followLink" @move="move('reader',$event)" @count="results" @toast="alertUser">
+            @open="followLink" @progress="readProgress=$event" @move="move('reader',$event)" @count="results" @toast="alertUser">
             <template v-if="markdown&&mode==='read'">
               <button v-if="lead&&!spread" class="mobile-plate" aria-label="查看插图" @click="go(lead.path)">
                 <img :src="endpoint('image',lead.path)" :alt="lead.alt||base(lead.path)" @error="failedPhoto=lead.path"><Maximize :size="16"/>
@@ -879,10 +989,13 @@ onBeforeUnmount(()=>{
         </div>
         <footer class="status" :class="{'book-status':markdown&&mode==='read'}">
           <template v-if="markdown&&mode==='read'">
-            <button class="type-control" aria-label="排版设置" @click="show('typography')">Aa</button>
+            <span v-if="readProgress!=null" class="page-completion" role="progressbar" aria-label="本篇阅读进度"
+              :aria-valuenow="readProgress" :style="{'--read':readProgress+'%'}"></span>
+            <button v-if="dirty||!canWrite" class="type-control" aria-label="排版设置" @click="show('typography')">Aa</button>
             <button class="icon" @click="sideTab('showOutline')" aria-label="打开大纲"><ListTree/></button>
             <button class="icon" @click="openFind" aria-label="查找"><Search/></button>
             <span class="jgrow"></span>
+            <span class="read-percentage" aria-hidden="true" v-if="readProgress!=null">{{readProgress}}%</span>
             <button class="icon chapter-step" aria-label="上一篇" :disabled="chapter<=0||busy" @click="turn(-1)"><ChevronLeft/></button>
             <span class="jmono">{{chapterCode}}</span>
             <button class="icon chapter-step" aria-label="下一篇" :disabled="chapter>=chapters.length-1||busy" @click="turn(1)"><ChevronRight/></button>
@@ -940,6 +1053,8 @@ onBeforeUnmount(()=>{
       <button class="primary" @click="newDoc(false)"><FilePlus2/>新建文件</button></div>
     <div v-else-if="setupError" class="center-state"><CloudOff :size="36"/>{{setupError}}<button class="secondary" @click="init"><RotateCw/>重新连接</button></div>
     <div v-else class="center-state"><LoaderCircle class="spin"/>正在打开工作区…</div>
+      </div>
+    </div>
   </main>
   </template>
   <Transition name="fade"><div v-if="toast&&!modal" class="toast" role="status">
@@ -949,6 +1064,14 @@ onBeforeUnmount(()=>{
   <dialog class="dialog" ref="dialog" @cancel.prevent="hide" @click.self="hide">
     <div class="dialog-inner">
       <button class="icon close-dialog" @click="hide" aria-label="关闭" :disabled="saving"><X/></button>
+      <template v-if="modal==='formats'">
+        <h2>文稿格式</h2>
+        <div class="format-grid">
+          <button v-for="[key,title,icon] of formats" :key="key" @click="insertFormat(key)">
+            <component :is="icon"/>{{title}}
+          </button>
+        </div>
+      </template>
       <template v-if="modal==='typography'">
         <h2>排版设置</h2>
         <div class="type-row">字号<span class="jgrow"></span>
@@ -1037,8 +1160,8 @@ onBeforeUnmount(()=>{
         <h2>工作台说明</h2>
         <div class="help-body">
           <h3>查看与写作</h3>
-          <p>点上方文件名展开文件和大纲。在阅读视图左右滑动或点下方箭头，按目录顺序切换 Markdown 文稿。点 Aa 调整字号、行距和插图位置。点图可看全图，按返回键回到原文。</p>
-          <p>点「写作」编辑文稿。宽屏还可以选「分栏」，左边写 Markdown，右边看排版。拖动中间的分隔条调整两栏宽度，双击恢复等宽。</p>
+          <p>点左上角的侧栏按钮展开「文件」和「大纲」。点文件右侧的书签图标可以标记常用文稿。点上方的封面或文件名可以切换仓库。在阅读视图左右滑动或点下方箭头，按目录顺序切换 Markdown 文稿。点 Aa 调整字号、行距和插图位置。点图可看全图，按返回键回到原文。</p>
+          <p>点「写作」编辑文稿。工具栏较窄时，点 Aa 左侧的「…」查看全部格式。宽屏还可以选「分栏」，左边写 Markdown，右边看排版。拖动中间的分隔条调整两栏宽度，双击恢复等宽。</p>
           <h3>阅读 Word</h3>
           <p>点 .docx 或 .doc 即可在本机阅读和查找正文。旧版 .doc 仅展示正文，.docx 支持常用标题、表格和内嵌图片。需要查看原始分页、复杂公式或批注时，请导出原文件并用 Word 或 WPS 打开。</p>
           <h3>编辑代码</h3>

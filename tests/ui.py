@@ -168,6 +168,209 @@ def exercise_book(page, btn, shot, back):
     expect(btn('打开目录 随手记')).to_be_visible()
 
 
+
+def exercise_access(page, btn, shot, back):
+    """No credentials in the test bridge. Exercise cancel, retry, switch and disconnect."""
+    page.set_viewport_size(dict(width=1024, height=625))
+    btn('添加仓库').tap()
+    field = page.get_by_placeholder('owner/repository 或 GitHub HTTPS 地址')
+    field.fill('demo/coast')
+    btn('连接 GitHub').tap()
+    expect(page.locator('.hub-dialog input')).to_have_count(0)
+    shot('access')
+    btn('输入令牌').tap()
+    expect(btn('输入令牌')).to_be_enabled()
+    btn('输入令牌').tap()
+    expect(field).to_have_value('demo/coast')
+    expect(btn('浏览已授权仓库')).to_be_visible()
+    shot('add')
+    btn('检查仓库').tap()
+    expect(page.locator('.repo-pass')).to_contain_text('demo/coast')
+    expect(page.locator('.repo-pass')).to_contain_text('私有')
+    btn('换个地址').tap()
+    btn('浏览已授权仓库').tap()
+    expect(btn('添加 demo/coast')).to_be_visible()
+    back()
+    btn('云笺设置与更新').tap()
+    btn('GitHub 仓库访问').tap()
+    expect(page.locator('.hub-dialog')).to_contain_text('@notebook')
+    btn('更换令牌').tap()
+    expect(page.locator('.hub-dialog')).to_contain_text('@coastal-reader')
+    expect(page.locator('.hub-dialog input')).to_have_count(0)
+    for w,h in [(320,568),(1024,625)]:
+        page.set_viewport_size(dict(width=w,height=h))
+        assert page.locator('.hub-dialog').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    shot('account')
+    btn('断开连接').tap()
+    back()
+    expect(btn('更换令牌')).to_be_visible()
+    btn('断开连接').tap()
+    btn('确认断开').tap()
+    expect(btn('输入令牌')).to_be_visible()
+    expect(page.locator('.hub-dialog')).not_to_contain_text('@coastal-reader')
+    back()
+    back()
+    expect(btn('打开目录 随手记')).to_be_visible()
+
+
+def exercise_motion(page, btn, shot, back):
+    """Opening, early reversal, reduced motion, reading anchors, keyboard and dock/drawer."""
+    page.emulate_media(reduced_motion='no-preference')
+    page.set_viewport_size(dict(width=1024,height=625))
+    opening = btn('打开目录 随手记')
+    rid = opening.get_attribute('data-book')
+    body = '# 环湾步道\n\n'+'\n\n'.join('## 第 %d 站\n\n%s' % (i,'沿着海边的长堤向东走，远处有一艘船。'*16) for i in range(1,24))
+    data = json.loads(api('create',json.dumps({'params':{'repo':rid},'body':{'path':'长文.md','text':body}})))
+    assert 'result' in data, data
+    # Start on a fresh page so a persisted collapse from the previous test
+    # cannot mask the default tablet layout.
+    page.evaluate("id=>localStorage.removeItem('yj:repo.'+id+'.sidebar')", rid)
+    page.reload()
+    opening.wait_for()
+    page.evaluate("""() => {
+      const real=Element.prototype.animate
+      window.hinge=[]
+      Element.prototype.animate=function(frames,timing){
+        const a=real.apply(this,arguments)
+        if (this.classList.contains('fo-lid')) {
+          window.hinge.push(a)
+          if (window.hinge.length===1) {a.pause();a.currentTime=185}
+        }
+        return a
+      }
+    }""")
+    opening.tap()
+    expect(page.locator('.fo-lid')).to_be_attached()
+    assert page.evaluate('window.hinge.length') == 1
+    assert page.locator('.fo-motion').get_attribute('aria-hidden') == 'true'
+    back()
+    expect(opening).to_be_visible()
+    expect(page.locator('.fo-motion')).to_have_count(0)
+    expect(page.locator('.lifted,.turning,.fo-directory')).to_have_count(0)
+    opening.tap()
+    expect(btn('长文.md')).to_be_visible()
+    expect(page.locator('.fo-motion')).to_have_count(0)
+    assert page.evaluate('window.hinge.length') == 2
+    btn('长文.md').tap()
+    sidebar=page.locator('.sidebar')
+    expect(sidebar).to_be_visible()
+    expect(btn('大纲')).to_have_attribute('aria-pressed','true')
+    section=page.locator('.outline-row').filter(has_text='第 11 站')
+    section.tap()
+    expect(section).to_have_attribute('aria-current','location')
+    expect(page.get_by_role('progressbar',name='本篇阅读进度')).to_be_visible()
+    visible = """async () => {
+      const check=()=>{
+      const box=document.querySelector('.reading-view')
+      const top=box.getBoundingClientRect().top
+      const row=[...box.querySelectorAll('h2')].find(el=>el.getBoundingClientRect().top>=top-2)
+      return row?.textContent.includes('第 11 站')&&row.getBoundingClientRect().top-top<80
+      }
+      const until=performance.now()+3500
+      do {
+        await new Promise(done=>requestAnimationFrame(done))
+        if(check())return true
+      } while(performance.now()<until)
+      return false
+    }"""
+    assert page.evaluate(visible)
+    btn('收起侧边栏').tap()
+    expect(sidebar).to_be_hidden()
+    assert page.evaluate(visible)
+    btn('打开文件和大纲').tap()
+    assert page.evaluate(visible)
+    btn('文件').tap()
+    expect(sidebar.locator('[aria-current=page]')).to_have_count(1)
+    btn('添加书签 长文.md').tap()
+    btn('仅看书签').tap()
+    expect(sidebar.locator('.tree-row').filter(has_text='长文.md')).to_have_count(1)
+    btn('查看全部文件').tap()
+    btn('分栏').tap()
+    panes=page.locator('.panes')
+    assert panes.evaluate("""p=>['.source','.reading-view'].every(q=>p.querySelector(q).clientWidth>=339)""")
+    # The narrow half of a split must keep every toolbar button whole.
+    expect(btn('更多格式')).to_be_visible()
+    assert page.locator('.md-tools').evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    editor=page.locator('.cm-content')
+    editor.focus()
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('End')
+    page.keyboard.press('Shift+ArrowLeft')
+    btn('更多格式').tap()
+    page.locator('.format-grid').get_by_role('button',name='行内代码').tap()
+    expect(editor).to_contain_text('环湾步`道`')
+    page.keyboard.press('Control+z')
+    expect(editor).to_contain_text('环湾步道')
+    btn('写作').tap()
+    expect(btn('更多格式')).to_have_count(0)
+    editor.focus()
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('End')
+    page.keyboard.insert_text(' X')
+    btn('阅读').tap()
+    btn('写作').tap()
+    page.keyboard.insert_text('Y')
+    expect(editor).to_contain_text('环湾步道 XY')
+    page.keyboard.press('Control+z')
+    expect(editor).not_to_contain_text('环湾步道 XY')
+    if btn('保存').count(): btn('保存').tap()
+    btn('阅读').tap()
+    btn('大纲').tap()
+    section.tap()
+    assert page.evaluate(visible)
+    page.set_viewport_size(dict(width=390,height=780))
+    expect(sidebar).to_be_hidden()
+    expect(btn('分栏')).to_have_count(0)
+    page.keyboard.press('Control+k')
+    search=page.get_by_placeholder('搜索文件',exact=True)
+    expect(search).to_be_focused()
+    search.fill('长文')
+    page.set_viewport_size(dict(width=390,height=460))
+    expect(sidebar).to_be_visible()
+    expect(search).to_have_value('长文')
+    page.set_viewport_size(dict(width=390,height=780))
+    btn('大纲').tap()
+    section.tap()
+    expect(sidebar).to_be_hidden()
+    assert page.evaluate(visible)
+    page.set_viewport_size(dict(width=1024,height=625))
+    expect(sidebar).to_be_visible()
+    assert page.evaluate(visible)
+    btn('返回目录').tap()
+    expect(btn('继续阅读')).to_be_visible()
+    btn('返回我的仓库').tap()
+    expect(opening).to_be_visible()
+    expect(btn('继续阅读')).to_be_visible()
+    btn('继续阅读').tap()
+    expect(btn('阅读')).to_have_attribute('aria-pressed','true')
+    assert page.evaluate(visible)
+    btn('文件').tap()
+    expect(btn('移除书签 长文.md')).to_be_visible()
+    btn('移除书签 长文.md').tap()
+    back()
+    back()
+    expect(opening).to_be_visible()
+    count=page.evaluate('window.hinge.length')
+    btn('云笺设置与更新').tap()
+    toggle=page.get_by_role('switch',name='界面动效')
+    toggle.tap()
+    expect(toggle).to_have_attribute('aria-checked','false')
+    back()
+    opening.tap()
+    expect(btn('长文.md')).to_be_visible()
+    assert page.evaluate('window.hinge.length')==count
+    back()
+    btn('云笺设置与更新').tap()
+    toggle.tap()
+    back()
+    page.emulate_media(reduced_motion='reduce')
+    opening.tap()
+    expect(btn('长文.md')).to_be_visible()
+    assert page.evaluate('window.hinge.length')==count
+    back()
+    expect(opening).to_be_visible()
+
+
 def exercise(browser):
     page = browser.new_page(viewport={'width':1280,'height':800}, has_touch=True, device_scale_factor=1,
                             locale='zh-CN', is_mobile=True)
@@ -210,12 +413,12 @@ def exercise(browser):
         assert page.evaluate('window.lastUpdate===undefined')
         for attempt in range(2):
             updates()
-            expect(page.get_by_text('发现新版本 1.1.1')).to_be_visible()
+            expect(page.get_by_text('发现新版本 1.2.1')).to_be_visible()
             expect(page.get_by_role('link', name='下载更新')).to_have_count(0)
             shot('update')
             btn('立即更新').tap()
             expect(page.locator('dialog[open]')).to_have_count(0)
-            assert page.evaluate('window.lastUpdate') == {'versionCode': 10101}
+            assert page.evaluate('window.lastUpdate') == {'versionCode': 10201}
             assert len(page.context.pages) == 1
             page.reload()
             btn('打开目录 随手记').wait_for()
@@ -489,8 +692,10 @@ def exercise(browser):
         page.locator('.hub-dialog .dialog-actions').get_by_text('关闭',exact=True).tap()
         assert page.evaluate('window.lastUpdate===undefined')
         exercise_book(page, btn, shot, back)
+        exercise_access(page, btn, shot, back)
+        exercise_motion(page, btn, shot, back)
         assert not errors, errors
-        print('PASS:', (str(options.apk) if package else 'dist'), 'Word DOCX, DOC, image, search, outline, export fallback, in-app update, retry, current version, cancel and restart clone, delete and reclone, isolated draft cleanup, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 6 viewport sizes, cover, favorite, all 3 backgrounds, chapters, image spread, splitter, partial commit, history')
+        print('PASS:', (str(options.apk) if package else 'dist'), 'Word DOCX, DOC, image, search, outline, export fallback, in-app update, retry, current version, cancel and restart clone, delete and reclone, isolated draft cleanup, PDF, offline edit, history, diff, selective commit, draft recovery, new project, clone, push and pull from a second checkout, 6 viewport sizes, cover, favorite, all 3 backgrounds, chapters, image spread, splitter, partial commit, history, account, book motion, reading anchors and responsive sidebar')
     except Exception:
         try:
             shot('failure')

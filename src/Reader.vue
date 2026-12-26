@@ -1,16 +1,25 @@
 <script setup>
 import {ref,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
+import {canMove,tween} from './motion'
 import WordBody from './WordBody.vue'
 const p=defineProps({html:String, term:String, word:Object})
-const emit=defineEmits(['open','move','count','toast'])
+const emit=defineEmits(['open','move','count','toast','progress'])
 const scroller=ref(),article=ref()
 let points=[], targets=new Map(), marks=[], index=0, observer, frame, lastY=-1
+let percent=null
+function report(box){
+  if(!box?.clientHeight)return
+  const travel=box.scrollHeight-box.clientHeight
+  const next=travel>1?Math.max(0,Math.min(100,Math.round(100*box.scrollTop/travel))):null
+  if(percent!==next){percent=next;emit('progress',next)}
+}
 function measure(){
   const box=scroller.value, root=article.value
   if(!box?.clientWidth || !root)return
   const offset=box.scrollTop-box.getBoundingClientRect().top
   points=Array.from(root.querySelectorAll('[data-line]')).filter(el=>el.getClientRects().length)
-    .map(el=>({el,line:+el.dataset.line,y:Math.round(el.getBoundingClientRect().top+offset)}))
+    .map(el=>({el,line:+el.dataset.line,h:el.offsetHeight,y:Math.round(el.getBoundingClientRect().top+offset)}))
+  report(box)
   targets=new Map(Array.from(root.querySelectorAll('[data-target]')).map(el=>[el.dataset.target,el]))
 }
 function scrollLine(){
@@ -26,6 +35,7 @@ function scroll(){
   cancelAnimationFrame(frame)
   frame=requestAnimationFrame(()=>{
     const top=scroller.value?.scrollTop
+    report(scroller.value)
     if(lastY!==top){lastY=top;emit('move',scrollLine())}
   })
 }
@@ -37,16 +47,43 @@ function scrollTo(el){
   s.scrollTop=Math.max(0,y)
   return true
 }
-function jump(line){
-  if(!scroller.value)return
+// A paragraph anchor survives reflow (font, drawer, rotation and mode
+// changes). Keep the fractional offset for paragraphs taller than a screen.
+function position(){
+  const box=scroller.value
+  if(!box?.clientWidth)return
+  if(box.scrollTop<2)return {line:1,top:true}
+  const line=scrollLine()
+  const point=points.find(row=>row.line===line)
+  if(!point)return
+  const offset=box.scrollTop-point.y
+  return {line,offset,portion:offset/Math.max(1,point.h)}
+}
+function restore(at){
+  const box=scroller.value
+  if(!at||!box?.clientWidth)return
   measure()
-  if(line<=1){scroller.value.scrollTop=0;return}
+  if(at.top){box.scrollTop=0;return}
+  const point=points.find(row=>row.line===at.line)
+  if(!point)return
+  box.scrollTop=point.y+(at.offset>0?at.portion*point.h:at.offset)
+}
+function jump(line,highlight=false){
+  const box=scroller.value
+  if(!box?.clientWidth)return
+  measure()
   let at=points[0]
   for(const x of points){
     if(x.line>line)break
     at=x
   }
-  if(at)scroller.value.scrollTop=Math.max(0,at.y-20)
+  const top=line<=1?0:Math.max(0,(at?.y||0)-20)
+  if(!highlight){box.scrollTop=top;return}
+  // A short smooth scroll is enough for nearby headings. Distant jumps land
+  // immediately, with the same visual cue, without a long animated scroll.
+  const near=Math.abs(top-box.scrollTop)<box.clientHeight*1.2
+  box.scrollTo({top,behavior:near&&canMove()?'smooth':'auto'})
+  tween(at?.el,[{backgroundColor:'#427cff30'},{backgroundColor:'#427cff00'}],820)
 }
 function follow(line){
   const box=scroller.value
@@ -170,10 +207,11 @@ watch(()=>p.term,()=>mark(true),{flush:'post'})
 onMounted(()=>{
   observer=new ResizeObserver(measure)
   observer.observe(article.value)
+  observer.observe(scroller.value)
   mark()
 })
 onBeforeUnmount(()=>{observer?.disconnect();cancelAnimationFrame(frame)})
-defineExpose({jump,anchor,follow,scrollLine,measure,selectMatch,
+defineExpose({jump,position,restore,anchor,follow,scrollLine,measure,selectMatch,
   y:()=>scroller.value?.scrollTop||0,setY:y=>{if(scroller.value)scroller.value.scrollTop=y}})
 </script>
 <template>

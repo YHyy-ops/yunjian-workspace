@@ -564,6 +564,12 @@ public final class CoreTests {
                 400, "malformed update checksum");
         File storage = base.resolve("app").toFile();
         Workbench desk = new Workbench(storage, host, "0.9.0", 9000);
+        byte[] previousCatalog = "[{}]".getBytes(UTF8);
+        Files.write(desk.cache, previousCatalog);
+        reject(() -> desk.connect("invalid"), 400, "invalid replacement blocked locally");
+        check(Arrays.equals(previousCatalog, Files.readAllBytes(desk.cache)),
+                "failed account verification must leave the offline catalog intact");
+        Files.delete(desk.cache);
         JSONObject p = desk.request("newLocal", json(), json("name", "新仓库"));
         JSONObject q = json("repo", p.getString("id"), "path", "README.md");
         JSONObject counts = desk.request("shelf", q, json());

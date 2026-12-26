@@ -1,4 +1,5 @@
 <script setup>
+import {canMove,motion} from './motion'
 import {onMounted, onBeforeUnmount, ref, watch} from 'vue'
 
 const props = defineProps({scene: String, progress: Number, quiet: Boolean})
@@ -48,7 +49,7 @@ function paint() {
  else aurora(host)
  drift()
  clearTimeout(release)
- if (oldLayer && !phase.matches && oldLayer.className !== host.className) {
+ if (oldLayer && canMove() && oldLayer.className !== host.className) {
   host.animate([{opacity:0},{opacity:1}], {duration:510,easing:'ease-out'})
   release = setTimeout(()=>{oldLayer?.remove(); oldLayer=null},530)
  } else {oldLayer?.remove();oldLayer=null}
@@ -59,7 +60,7 @@ function requestDraw() {
  pending = requestAnimationFrame(paint)
 }
 function follow(e) {
- if (props.scene !== 'aura' || props.quiet || phase.matches) return
+ if (props.scene !== 'aura' || props.quiet || !canMove()) return
  aimPoint = {x:e.clientX/innerWidth, y:e.clientY/innerHeight}
 }
 function resetAim(e) {
@@ -78,7 +79,7 @@ onMounted(()=>{
 })
 watch(()=>props.scene, requestDraw)
 watch(()=>props.progress, drift)
-watch(()=>props.quiet, refreshLight)
+watch([()=>props.quiet,motion], refreshLight)
 onBeforeUnmount(()=>{
  resize?.disconnect()
  cancelAnimationFrame(pending)
@@ -217,7 +218,7 @@ function paintAurora(t){
 }
 function lightLoop(now){
  animLight=0
- if(!weather.value||document.hidden||props.quiet||props.scene!=='aura'||phase.matches||!lightCanvas)return
+ if(!weather.value||document.hidden||props.quiet||props.scene!=='aura'||!canMove()||!lightCanvas)return
  const dt=Math.min(.1,Math.max(0,(now-lastLight)/1000))
  if(dt>=.034){
   lastLight=now;seconds+=dt
@@ -229,7 +230,7 @@ function lightLoop(now){
  animLight=requestAnimationFrame(lightLoop)
 }
 function refreshLight(){
- if(phase.matches||props.scene!=='aura'||animLight||props.quiet||document.hidden)return
+ if(!canMove()||props.scene!=='aura'||animLight||props.quiet||document.hidden)return
  lastLight=performance.now();animLight=requestAnimationFrame(lightLoop)
 }
 // Lucian #309. The shoreline and clouds shift at independent rates as the reader changes books.

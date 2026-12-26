@@ -1,0 +1,33 @@
+.yb .fo-motion,.yb .fo-motion *{pointer-events:none!important}
+.yb .fo-motion{position:absolute;inset:0;z-index:7;isolation:isolate;overflow:hidden}
+.yb .fo-lid,.yb .fo-press,.yb .fo-deskshadow,.yb .fo-mount{position:absolute;left:0;top:0;transform-origin:0 50%}
+.yb .fo-lid{transform-style:preserve-3d}
+.yb .fo-front,.yb .fo-lining,.yb .fo-board,.yb .fo-paper,.yb .fo-shine,.yb .fo-depth,.yb .fo-cast,.yb .fo-seam,.yb .fo-grain{position:absolute;inset:0;border-radius:inherit;display:block}
+.yb .fo-front,.yb .fo-lining{-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.yb .fo-front{transform:translateZ(1.6px);border-radius:4px 12px 12px 4px;background:var(--ac);box-shadow:0 1px 2px #27344629}
+.yb .fo-shine{z-index:6;background:linear-gradient(96deg,#192c474a,#e8f2f837 14%,#fff6 61%,#fff9 83%,#ffffff1b);box-shadow:inset -2px 0 1px #fff8}
+.yb .fo-lining{transform:rotateY(180deg) translateZ(1.6px)}
+.yb .fo-board{border-radius:12px 3px 3px 12px;background:var(--ac);background:color-mix(in srgb,var(--ac) 70%,#81634a);box-shadow:0 3px 5px #27374447,0 10px 22px -6px #1b304657}
+.yb .fo-paper{inset:3px 0 3px 3px;border-radius:9px 0 0 9px;background:linear-gradient(96deg,#faf9f4,#fdfcf9 53%,#fcfdfa 85%,#f1f2f1 98%)}
+.yb .fo-paper:before{content:"";position:absolute;inset:6.1% 8.6% 6.1% 7.2%;border:1px solid #b2a4914a;box-shadow:0 1px 0 #fff,inset 0 1px 0 #fff;border-radius:3px}
+.yb .fo-paper:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 83%,#5b6c7b10 93%,#78808b26 96%,#fff6 97%,#3f485643);border-radius:inherit}
+.yb .fo-grain{background:repeating-linear-gradient(17deg,#8e816c0a 0 .65px,transparent 1px 2px),repeating-linear-gradient(81deg,#7c818809 0 .8px,transparent 1px 2.5px)}
+.yb .fo-mount{transform-origin:0 0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:5px 12px 12px 5px;box-shadow:0 1px 3px #14233a26,1px 5px 13px #1b31452b}
+.yb .fo-depth{width:3.75px;left:calc(100% - 1px);top:5px;bottom:5px;transform:translateZ(1.95px) rotateY(90deg);transform-origin:left center;background:var(--ac);background:linear-gradient(to right,#fcf5e9,color-mix(in srgb,var(--ac) 70%,#796b59) 28% 72%,#463f38);border-radius:2px}
+.yb .fo-deskshadow{border-radius:5px 12px 12px 5px;box-shadow:-1px 5px 7px #17273c39,1px 16px 32px #18345252}
+.yb .fo-press{border-radius:3px 12px 12px 3px;box-shadow:inset 0 0 1px #6d69583d,1px 1px #fffdfc,2px 2px #bfbdbd,3px 3px #fffefd,4px 4px #d5d1c7,5px 5px #fffcf7,6px 6px #b3afa6,7px 7px var(--ac),8px 8px #2e36445e,0 11px 15px -6px #28303e4a}
+.yb .fo-seam{background:linear-gradient(90deg,#2732444f 0%,#5361772b 1.2%,#929ca517 4%,transparent 12%),linear-gradient(180deg,#ffffff59,#b4bcbe09 58%,#8a807312);box-shadow:inset 0 1px 2px #fff9}
+.yb .fo-cast{transform-origin:left center;background:linear-gradient(90deg,#1f2a37ac 0,#28354584 8%,#33425952 41%,#37465c00 100%)}
+.yb .fo-shadowleaf{position:absolute;inset:0;transform-origin:left center;border-radius:2px 13px 13px 2px;background:linear-gradient(90deg,#bebdbb,#eeeae2 5%,#fbfaf5 10%,#fffefa 75%,#fbfaf5 96%,#e0ded7);box-shadow:1px 1px #edece9,2px 2px #aaa89e,2px 4px 10px #2836413d}
+.yb .fo-shadowleaf:after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(97deg,#4a596743,#71869c0c 21%,transparent 80%,#b1bcc32b)}
+.yb .fo-directory .contents,.yb .fo-directory .contents>*{transform-origin:0 0}
+.yb .fo-directory .contents .directory-foot{transform-origin:0 100%}
+.yb .fo-directory .chapter-bar{backdrop-filter:none}
+.yb .jb-library.away{pointer-events:none}
+.yb .jb-library.away:not(.turning),.yb .jb-library .lifted{visibility:hidden}
+.yb.returning .workspace{pointer-events:none}
+.yb .travel-cover{position:fixed;z-index:7;transform-origin:0 0;pointer-events:none;border-radius:5px 12px 12px 5px;box-shadow:1px 6px 18px #263c5b35}
+.yb .project-opening{position:absolute;inset:auto 50% 18px auto;transform:translateX(50%);font-size:14px;height:auto;max-width:95%;padding:12px 18px;border-radius:30px;box-shadow:var(--gloss);background:#fffffff5;animation:wait-for-chunk .35s step-end}
+@keyframes wait-for-chunk{from{opacity:0}to{opacity:1}}
+html.still .yb *,html.still .yb *::before,html.still .yb *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:0s!important;scroll-behavior:auto!important}
+html.still .yb .spin{animation:none!important}

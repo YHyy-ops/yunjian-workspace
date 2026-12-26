@@ -183,6 +183,26 @@ public final class NativeSmoke extends Instrumentation {
             expect("随手记");
             if (!marker.isFile()) throw new AssertionError("Recovery must not erase the startup marker");
             progress("recovered from an interrupted start without creating a WebView");
+            click("连接 GitHub");
+            expect("输入访问令牌");
+            act("secure token input", v -> v instanceof EditText, v -> {
+                EditText field = (EditText)v;
+                WindowManager.LayoutParams w = (WindowManager.LayoutParams)v.getRootView().getLayoutParams();
+                if ((w.flags & WindowManager.LayoutParams.FLAG_SECURE) == 0 ||
+                    (field.getInputType() & android.text.InputType.TYPE_MASK_VARIATION)
+                        != android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    field.isSaveEnabled() || field.isImportantForAutofill())
+                    throw new AssertionError("Token input not protected");
+            });
+            click("验证并连接");
+            expect("请粘贴访问令牌");
+            fill("github_pat_…", "invalid");
+            click("验证并连接");
+            expect("请输入 GitHub 个人访问令牌");
+            act("cleared token", v -> v instanceof EditText && text(v).isEmpty(), v -> {});
+            click("取消");
+            expect("随手记");
+            progress("secure native GitHub input, local validation, clearing and cancellation");
             File tree = localTree();
             imageFixture(tree);
             progress("opened the native editor and created a synthetic image");

@@ -89,7 +89,13 @@
 .writing-sheet.is-split .panes .paper{padding:clamp(18px,2.4vw,40px) clamp(18px,2.4vw,40px) 24vh}
 .writing-sheet.is-split .paper h1{font-size:1.58em}
 .writing-sheet .edit-tools .icon{color:var(--sub);height:40px;width:40px}
-.writing-sheet .edit-tools{mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent);padding-right:9px}
+.writing-sheet .coding .edit-tools{mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent);padding-right:9px}
+.writing-sheet .md-tools{flex:1;overflow:hidden}
+.writing-sheet .md-tools .icon{flex:1 0 0;min-width:0;max-width:44px}
+.format-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.format-grid button{flex-direction:column;min-height:72px;font-size:13px;color:var(--ink);border-radius:14px;background:var(--subtle);border:1px solid var(--line)}
+.format-grid button:is(:hover,:focus-visible,:active){background:var(--tint);border-color:var(--accent)}
+.format-grid svg{width:19px;height:19px;color:var(--accent)}
 .preview-title{color:var(--sub);gap:10px;font-size:13px}
 .preview-title i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 5px var(--tint);margin-left:9px}
 .preview-title .jb-icon{margin-right:-7px}
@@ -204,3 +210,11 @@
 @media(max-width:364px){
  .writing-room[data-kind=text] .status .save-state svg{display:none}
 }
+/* Progress shares the footer rule rather than taking room from the text. */
+.book-status .page-completion{
+  position:absolute;top:0;left:var(--leaf-pad);right:var(--leaf-pad);height:2px;border-radius:2px;
+  background:linear-gradient(to right,var(--accent) var(--read),transparent var(--read));opacity:.7;pointer-events:none
+}
+.read-percentage{color:var(--sub);font:500 12px var(--yb-mono);margin-right:8px}
+.two-leaves .read-percentage{display:none}
+@media(max-width:520px){.read-percentage{display:none}}

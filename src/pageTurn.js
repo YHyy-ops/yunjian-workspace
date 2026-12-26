@@ -1,3 +1,4 @@
+import {canMove} from './motion'
 // Lucian #469. Capture a bounded, inert snapshot before navigating. The reader
 // itself remains a single selectable DOM, even when a page animates.
 const cap=(value,min,max)=>Math.max(min,Math.min(max,value))
@@ -8,7 +9,7 @@ function div(parent,name){
   return el
 }
 export function capture(area) {
-  if(!area?.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+  if(!area?.animate||!canMove())return
   area.querySelector('.jb-riff')?.remove()
   const reader=area.querySelector('.reading-view')
   if(!reader||reader.textContent.length>7500||reader.getElementsByTagName('*').length>170||reader.querySelectorAll('img').length>3)return

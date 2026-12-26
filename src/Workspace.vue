@@ -1,12 +1,18 @@
 <script setup>
 import {computed, watch, ref, shallowRef, onBeforeUnmount, onMounted, nextTick, defineAsyncComponent} from 'vue'
-import {ArrowRight, Check, ChevronRight, CircleHelp, Tablet, CloudDownload, Download, PackageOpen, FolderPlus, LogOut, ArrowUpCircle, ExternalLink, FileText, FolderGit2, GitBranch, Github, Layers3, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search, X, CircleAlert, Trash2, CircleStop} from 'lucide-vue-next'
+import {Waves,Check, ChevronRight, CircleHelp, Tablet, CloudDownload, Download, PackageOpen, ArrowUpCircle, ExternalLink, FileText, Github, Layers3, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search, X, CircleAlert, Trash2, CircleStop} from 'lucide-vue-next'
 import {api, get, message, scope, store, size, clearProject, draftCount} from './api'
+import {turnBook} from './bookMotion'
+import {motion,reveal} from './motion'
 const App = defineAsyncComponent(()=>import('./App.vue'))
 import Bookshelf from './Bookshelf.vue'
 import BookCover from './BookCover.vue'
 import {createBooks,scenes,skins} from './books'
 import Scenery from './Scenery.vue'
+import ProjectSource from './ProjectSource.vue'
+import AccountCard from './AccountCard.vue'
+import BayHeading from './BayHeading.vue'
+import './connections.css'
 import RepoIcon from './RepoIcon.vue'
 const entries=shallowRef([]), loaded=ref(false), refreshing=ref(false), failure=ref(''), query=ref('')
 const dialog=ref(), modal=ref(''), focusBox=ref(), url=ref(''), error=ref(''), canClone=ref(false)
@@ -17,6 +23,10 @@ const removing=ref(null), review=ref(null), discard=ref(false), checking=ref(fal
 const risky=computed(()=>review.value && (review.value.risk||review.value.drafts!==0))
 const local=computed(()=>entries.value.filter(r=>r.local))
 const owner=ref(''), version=ref(''), update=ref(null), localName=ref(''), creating=ref(false)
+const accountFrom=ref(''), signingOut=ref(false), authNote=ref(''), lastCatalog=ref(0)
+const returnLabel=computed(()=>({add:'继续添加仓库',search:'返回仓库列表',settings:'返回设置'})[accountFrom.value])
+const remoteCount=computed(()=>entries.value.filter(item=>!item.local).length)
+const localClones=computed(()=>local.value.filter(item=>!item.offline).length)
 const releases='https://github.com/YHyy-ops/yunjian-workspace/releases/latest'
 const progress=computed(()=>cloneJob.value?.total>0?Math.min(100,Math.round(cloneJob.value.completed/cloneJob.value.total*100)):0)
 const results=computed(()=>entries.value.filter(r=>{
@@ -24,10 +34,11 @@ const results=computed(()=>entries.value.filter(r=>{
   return query.value.trim().toLowerCase().split(/\s+/).every(part=>r.fullName.toLowerCase().includes(part))
 }))
 const books=computed(()=>createBooks(local.value))
-const currentBook=computed(()=>books.value.find(b=>b.repo.id===current.value?.id))
+const byId=computed(()=>new Map(books.value.map(b=>[b.repo.id,b])))
+const currentBook=computed(()=>byId.value.get(current.value?.id))
 const scene=ref(Object.keys(scenes).includes(get('scene'))?get('scene'):'sky'), progressScene=ref(0)
 const view=ref('home'), start=ref({mode:'resume'}), dressing=ref()
-const searchRepo=ref(), fileList=shallowRef([]), searchError=ref(''), reveal=ref(60)
+const searchRepo=ref(), fileList=shallowRef([]), searchError=ref(''), resultLimit=ref(60)
 const matches=computed(()=>{
   const q=query.value.trim().toLowerCase()
   return q && filter.value!=='remote'?fileList.value.filter(f=>f.path.toLowerCase().includes(q)):[]
@@ -45,7 +56,7 @@ function discover(repo,mode='all') {
   filter.value=mode
   searchRepo.value=repo?.id||get('recent-project')||local.value[0]?.id
   query.value=''
-  reveal.value=60
+  resultLimit.value=60
   show('search')
   nextTick(()=>search.value?.focus())
 }
@@ -87,6 +98,10 @@ function theme(){
 }
 applyTheme()
 watch(view,applyTheme)
+watch(motion,enabled=>{
+  store('motion',enabled)
+  window.Yunjian.motion?.(enabled)
+})
 function banner(text){
   notice.value=text
   clearTimeout(noteTimeout)
@@ -99,6 +114,7 @@ async function refresh(show=false){
     const data=await api('repositories',{refresh:show})
     if(!running||seq!==requestId)return
     owner.value=data.login
+    lastCatalog.value=data.catalogTime||0
     version.value=data.version
     canClone.value=data.canClone
     failure.value=''
@@ -114,7 +130,7 @@ async function refresh(show=false){
       checked.value=entries.value.find(e=>e.fullName===data.download.fullName)||data.download
       readJob(data.download)
     }
-    if(show)banner(data.login?'已刷新 GitHub 仓库清单':'已刷新本地仓库')
+    if(show&&modal.value!=='account')banner(data.login?'已刷新 GitHub 仓库清单':'已刷新本地仓库')
     return true
   }catch(e){
     if(seq===requestId)failure.value=message(e)
@@ -122,6 +138,30 @@ async function refresh(show=false){
   }finally{
     if(seq===requestId){refreshing.value=false;loaded.value=true}
   }
+}
+const host=ref(), returning=ref(false)
+let turn,homeAction
+function settleBook(){
+  turn=null
+  if(homeAction){
+    const action=homeAction
+    homeAction=null
+    returning.value=false
+    action()
+  }
+}
+watch(workspace,app=>{
+  if(!app || !current.value)return
+  if(start.value.mode==='directory')turn=turnBook(host.value,current.value.id,true,settleBook)
+  if(!turn)reveal(host.value.querySelector('.workspace'),0,6)
+},{flush:'post'})
+watch(view,next=>{if(next!=='directory' && !returning.value)turn?.stop()})
+function returnToShelf(action){
+  homeAction=action
+  returning.value=true
+  if(turn){turn.reverse();return}
+  turn=turnBook(host.value,current.value.id,false,settleBook)
+  if(!turn){settleBook();nextTick(()=>reveal(host.value?.querySelector('.jb-library'),0,5))}
 }
 function mountRepo(repo,change='push',intent={mode:'resume'}){
   start.value=intent
@@ -143,8 +183,11 @@ function mountRepo(repo,change='push',intent={mode:'resume'}){
   }
 }
 function visit(repo,change='push',intent){
-  if(repo?.id===current.value?.id)return
-  const go=()=>mountRepo(repo,change,intent)
+  if(returning.value||repo?.id===current.value?.id)return
+  const go=()=>{
+    if(!repo&&view.value==='directory'&&workspace.value)returnToShelf(()=>mountRepo(null,change))
+    else {turn?.stop();mountRepo(repo,change,intent)}
+  }
   if(current.value && workspace.value?.leave)workspace.value.leave(go)
   else go()
 }
@@ -164,13 +207,32 @@ function pop(){
   fromLink()
 }
 function show(which){
+  if(which==='account'){
+    accountFrom.value=modal.value
+    signingOut.value=false
+    authNote.value=''
+  }
   error.value=''
   modal.value=which
   if(which==='update')checkUpdate()
   nextTick(()=>{
-    if(!dialog.value.open)dialog.value.showModal()
+    if(!dialog.value?.open)dialog.value?.showModal()
     if(which==='add' && !checked.value)focusBox.value?.focus()
   })
+}
+watch(modal,(next,prev)=>{
+  if(!next || !prev || !dialog.value?.open)return
+  dialog.value.scrollTop=0
+  const back=prev==='account'||(prev==='search'&&next==='settings')
+  reveal(dialog.value.querySelector('.dialog-inner'),back?-9:9,0,180)
+},{flush:'post'})
+function dismiss(){
+  if(working.value)return
+  if(modal.value==='account'){
+    if(signingOut.value){signingOut.value=false;error.value='';return}
+    if(accountFrom.value){show(accountFrom.value);return}
+  }
+  close()
 }
 function close(){
   if(working.value)return
@@ -198,6 +260,12 @@ function opened(r){
 }
 async function inspect(){
   if(working.value||!url.value.trim())return
+  // Pasted credentials do not belong in repository URLs or validation errors.
+  if(/github_pat_|ghp_|^https?:\/\/[^/]+@/i.test(url.value)){
+    url.value=''
+    error.value='仓库地址不能包含凭据，请通过「连接 GitHub」输入令牌。'
+    return
+  }
   error.value=''
   working.value=true
   try{
@@ -323,18 +391,36 @@ async function newLocal(){
   }catch(e){error.value=message(e)}
   finally{working.value=false}
 }
-async function account(disconnect=false){
-  if (working.value) return
+async function refreshCatalog(){
   error.value=''
+  if(!await refresh(true) && modal.value==='account')error.value=failure.value||'无法获取仓库列表，请重试。'
+}
+async function account(disconnect=false){
+  if(working.value)return
+  const replacing=!!owner.value
+  error.value=''
+  authNote.value=''
   working.value=true
   try {
-    const response=await api(disconnect?'disconnect':'account')
-    if(response.cancelled)return
-    await refresh()
-    working.value=false
-    close()
-    if(disconnect)banner('已断开 GitHub，保留本地仓库')
-    else await refresh(true)
+    const reply=await api(disconnect?'disconnect':'account')
+    if(reply.cancelled)return
+    signingOut.value=false
+    if(!await refresh()){
+      error.value=failure.value||'账号已更新，请刷新仓库列表。'
+      return
+    }
+    if(disconnect){
+      if(filter.value==='remote')filter.value='all'
+      authNote.value='已断开连接，本地仓库已保留'
+    }else{
+      authNote.value=replacing?'新令牌已验证并保存':'账号验证成功'
+      working.value=false
+      if(accountFrom.value==='add'&&url.value.trim()){
+        show('add')
+        banner('已连接 @'+owner.value+'，可以继续检查仓库')
+      }
+      void refreshCatalog()
+    }
   }catch(e){error.value=message(e)}
   finally{working.value=false}
 }
@@ -362,6 +448,7 @@ async function updateNow(){
   finally{working.value=false}
 }
 function back(){
+  if(returning.value)return true
   const opened=[...document.querySelectorAll('dialog[open]')].at(-1)
   if(opened){opened.dispatchEvent(new Event('cancel',{cancelable:true}));return true}
   if(current.value){
@@ -393,6 +480,7 @@ onMounted(async()=>{
   }
 })
 onBeforeUnmount(()=>{
+  homeAction=null;turn?.stop()
   running=false;clearTimeout(noteTimeout);clearTimeout(pollId)
   window.removeEventListener('popstate',pop)
   window.removeEventListener('keydown',shortcut)
@@ -401,23 +489,24 @@ onBeforeUnmount(()=>{
 
 <template>
 
-  <div class="yb" :data-view="view" :data-scene="scene">
+  <div ref="host" class="yb" :class="{returning}" :data-view="view" :data-scene="scene">
     <Scenery :scene="scene" :progress="progressScene" :quiet="!!current"/>
+    <Bookshelf :active-id="current?.id" :away="!!current" :class="{away:!!workspace}" :inert="current?'':undefined" :aria-hidden="current?true:undefined" :books="books" :loaded="loaded" :failure="failure" :downloading="jobActive"
+      :scene="scene" @drift="progressScene=$event" @scene="setScene" @show="show" @notice="banner"
+      @retry="refresh(true)" @add="add()" @search="discover" @cover="dress" @visit="launch"/>
     <div class="project-opening" v-if="current && !workspace"><LoaderCircle class="spin"/>正在打开 {{current.name}}</div>
     <App v-if="current" :key="current.id" ref="workspace" :project="current" :dark="dark"
       :book="currentBook" :start="start" @view="view=$event" @cover="dress" @home="visit(null)"
       @switcher="refresh();show('switcher')" @theme="theme"/>
-    <Bookshelf v-else :books="books" :loaded="loaded" :failure="failure" :downloading="jobActive"
-      :scene="scene" @drift="progressScene=$event" @scene="setScene" @show="show" @notice="banner"
-      @retry="refresh(true)" @add="add()" @search="discover" @cover="dress" @visit="launch"/>
-  <dialog class="dialog hub-dialog" :class="{'hub-wide':['search','cover'].includes(modal)}" ref="dialog" @cancel.prevent="close" @click.self="close">
+  <dialog class="dialog hub-dialog" :data-page="modal" :class="{'hub-wide':['search','cover'].includes(modal)}" ref="dialog" @cancel.prevent="dismiss" @click.self="close">
     <div class="dialog-inner">
       <button class="icon close-dialog" aria-label="关闭" @click="close" :disabled="working"><X/></button>
       <template v-if="modal==='settings'">
-        <h2>云笺 <small>{{version}}</small></h2>
+        <BayHeading title="云笺" :kicker="'Workspace  ·  '+version"/>
         <div class="shelf-settings">
-          <button @click="show('account')" aria-label="GitHub 仓库访问"><Github/>{{owner||'连接 GitHub'}}<ChevronRight/></button>
+          <button @click="show('account')" aria-label="GitHub 仓库访问"><span class="account-initial" v-if="owner">{{owner[0].toUpperCase()}}</span><Github v-else/><span class="one-line">{{owner?'@'+owner:'连接 GitHub'}}</span><ChevronRight/></button>
           <button @click="discover()"><Layers3/>管理仓库<small>本机 {{local.length}} 个</small><ChevronRight/></button>
+          <button role="switch" aria-label="界面动效" :aria-checked="motion" @click="motion=!motion"><Waves/>界面动效<small>{{motion?'跟随系统':'已关闭'}}</small><i class="switch-knob"></i></button>
           <button @click="show('update')" aria-label="版本与更新"><ArrowUpCircle/>检查更新<ChevronRight/></button>
           <button @click="show('help')"><CircleHelp/>使用说明<ChevronRight/></button>
         </div>
@@ -434,7 +523,7 @@ onBeforeUnmount(()=>{
         <div v-if="error" role="alert">{{error}}</div>
       </template>
       <template v-if="modal==='search'">
-        <h2>仓库与文件</h2>
+        <BayHeading :icon="Layers3" :title="filter==='remote'?'可添加的仓库':'仓库与文件'" :kicker="filter==='remote'&&owner?'@'+owner:'本机 '+local.length+' 本'"/>
         <div class="shelf-search">
           <Search :size="18"/>
           <input v-model="query" ref="search" placeholder="搜索仓库或文件" aria-label="搜索仓库" @keydown.enter.prevent="firstResult">
@@ -451,20 +540,22 @@ onBeforeUnmount(()=>{
         </div>
         <p v-if="failure||searchError" class="repo-warning">{{failure||searchError}}</p>
         <div class="shelf-results">
-          <button v-for="f in matches.slice(0,reveal)" :key="f.path" class="search-file" @click="findResult(f.path)">
+          <button v-for="f in matches.slice(0,resultLimit)" :key="f.path" class="search-file" @click="findResult(f.path)">
             <FileText/><span class="one-line">{{f.path}}</span><ChevronRight/>
           </button>
-          <div v-for="repo in results.slice(0,reveal)" :key="repo.id||repo.fullName" class="search-item">
+          <div v-for="repo in results.slice(0,resultLimit)" :key="repo.id||repo.fullName" class="search-item">
             <button :aria-label="(repo.local?'打开 ':'添加 ')+repo.fullName" @click="choose(repo)">
-              <RepoIcon :project="repo" :index="entries.indexOf(repo)"/>
+              <RepoIcon :book="byId.get(repo.id)" :index="entries.indexOf(repo)"/>
               <span class="one-line">{{repo.fullName}}<small>{{repo.local?'已在本机':isEmpty(repo)?'空仓库':'仅 GitHub'}} · {{repo.branch||'无分支'}}</small></span>
               <LockKeyhole v-if="repo.visibility==='private'" :size="16"/>
               <CloudDownload v-if="!repo.local"/><ChevronRight v-else/>
             </button>
-            <button v-if="repo.local" class="remove-action" :aria-label="'从本机删除 '+repo.fullName" @click="confirmRemoval(repo)"><Trash2 :size="17"/></button>
+            <button v-if="repo.local&&!current" class="remove-action" :aria-label="'从本机删除 '+repo.fullName" @click="confirmRemoval(repo)"><Trash2 :size="17"/></button>
           </div>
-          <button v-if="Math.max(results.length,matches.length)>reveal" class="secondary" @click="reveal+=60">显示更多</button>
-          <p v-if="!results.length&&!matches.length">没有找到匹配项</p>
+          <button v-if="Math.max(results.length,matches.length)>resultLimit" class="secondary" @click="resultLimit+=60">显示更多</button>
+          <p v-if="!results.length&&!matches.length" class="search-empty">
+            {{refreshing?'正在获取仓库列表…':query.trim()?'没有匹配项，试试其他关键词。':filter==='remote'?(owner?'没有可添加的仓库。可刷新列表，或检查令牌的仓库访问范围。':'连接 GitHub 后即可浏览授权仓库。'):'这里还没有仓库。'}}
+          </p>
         </div>
         <div class="dialog-actions">
           <button class="secondary" @click="show('account')"><Github/>{{owner||'连接 GitHub'}}</button>
@@ -472,10 +563,10 @@ onBeforeUnmount(()=>{
         </div>
       </template>
       <template v-if="modal==='switcher'">
-        <h2>切换仓库</h2>
-        <div class="repo-options">
+        <BayHeading title="切换仓库" :kicker="'本机 '+local.length+' 本'" :icon="Layers3"/>
+        <div class="repo-options" role="group" aria-label="切换仓库">
           <button v-for="(r,i) in entries" :key="r.id||r.fullName" :aria-label="r.local?r.fullName:'克隆 '+r.fullName" @click="r.local?opened(r):add(r)" :class="{selected:r.id===current?.id}">
-            <RepoIcon :project="r" :index="i"/><span class="one-line">{{r.name}}<small>{{r.owner||'本地仓库'}}</small></span>
+            <RepoIcon :book="byId.get(r.id)" :index="i"/><span class="one-line">{{r.name}}<small>{{r.owner||'本地仓库'}}{{r.branch?' · '+r.branch:''}}</small></span>
             <span v-if="!r.local" class="quick-clone"><CloudDownload :size="16"/>克隆</span>
             <Check v-else-if="current?.id===r.id"/><ChevronRight v-else/>
           </button>
@@ -485,39 +576,14 @@ onBeforeUnmount(()=>{
           <button class="primary" v-if="canClone" @click="add()"><Plus/>{{jobActive?'查看进度':'添加仓库'}}</button>
         </div>
       </template>
-      <form v-if="modal==='add'" @submit.prevent="creating?newLocal():checked?clone():inspect()">
-        <div class="modal-symbol"><FolderPlus v-if="creating"/><FolderGit2 v-else/></div>
-        <h2>{{checked?.local?'打开已有仓库':checked?'克隆仓库':'添加仓库'}}</h2>
-        <div v-if="!checked" class="source-switch">
-          <button type="button" :class="{active:!creating}" @click="creating=false;error=''"><Github/>从 GitHub 克隆</button>
-          <button type="button" :class="{active:creating}" @click="creating=true;error=''"><Tablet/>本地新建</button>
-        </div>
-        <div v-if="creating">
-          <label>仓库名称<input v-model="localName" :disabled="working" required placeholder="例如  读书笔记" autocomplete="off" maxlength="50"></label>
-          <p>只保存在这台平板上，可以离线创建文件和 Git 提交。</p>
-        </div>
-        <div v-else-if="!checked">
-          <label>GitHub 仓库地址<input v-model="url" :disabled="working" required ref="focusBox" placeholder="owner/repository 或 GitHub HTTPS 地址" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-          <p>公开仓库可直接克隆。私有仓库需要先连接 GitHub。</p>
-          <button type="button" v-if="!current" class="inline-link" :disabled="working" @click="owner?discover(null,'remote'):show('account')"><Github :size="16"/>{{owner?'浏览已授权仓库':'连接 GitHub'}}</button>
-        </div>
-        <template v-else>
-          <div class="confirm-repo"><Github/><strong>{{checked.fullName}}</strong><span v-if="checked.branch"><GitBranch :size="14"/>{{checked.branch}}</span></div>
-          <p v-if="isEmpty(checked)">这是一个空仓库。克隆后可以在工作台里新建第一个文件。</p>
-          <p v-else>{{checked.local?'此仓库已有本地副本，可以继续上次的工作。':'将默认分支和提交历史下载到平板。GitHub 上的原仓库不会被修改。'}}</p>
-        </template>
-        <div class="repo-warning" v-if="error" role="alert">{{error}}</div>
-        <div class="dialog-actions">
-          <button v-if="checked" type="button" class="secondary" @click="checked=null;error='';url=''">换个地址</button>
-          <button v-else type="button" class="secondary" @click="close" :disabled="working">取消</button>
-          <button v-if="creating" class="primary" :disabled="working||!localName.trim()" type="submit">创建并打开 <ArrowRight/></button>
-          <button v-else class="primary" :disabled="working||(!checked&&!url.trim())" type="submit"><LoaderCircle v-if="working" class="spin"/>{{checked?(checked.local?'直接打开':'克隆并打开'):'检查仓库'}}<ArrowRight v-if="!working"/></button>
-        </div>
-      </form>
+      <ProjectSource v-if="modal==='add'" ref="focusBox" v-model:url="url" v-model:name="localName" v-model:creating="creating"
+        :owner="owner" :checked="checked" :empty="!!checked&&isEmpty(checked)" :busy="working" :error="error"
+        @connect="show('account')" @browse="discover(null,'remote')" @reset="checked=null;error='';url=''"
+        @submit="creating?newLocal():checked?clone():inspect()" @clear="error=''" @cancel="close"/>
       <template v-if="modal==='progress'">
-        <div class="modal-symbol"><LoaderCircle class="spin"/></div>
-        <h2 aria-live="polite">{{cancelling?'正在取消下载':'正在克隆仓库'}}</h2><p class="repo-path">{{cloneJob?.fullName || checked?.fullName}}</p>
-        <div class="clone-meter"><strong>{{cancelling?'正在停止下载并清理临时文件':cloneJob?.stage||'连接 GitHub'}}</strong><span v-if="!cancelling&&cloneJob?.total>0">{{progress}}%</span></div>
+        <BayHeading :icon="CloudDownload" kicker="GitHub" :title="cancelling?'正在取消下载':'正在克隆仓库'" aria-live="polite"/>
+        <p class="repo-path">{{cloneJob?.fullName || checked?.fullName}}</p>
+        <div class="clone-meter" role="status"><strong>{{cancelling?'正在停止下载并清理临时文件':cloneJob?.stage||'连接 GitHub'}}</strong><span v-if="!cancelling&&cloneJob?.total>0">{{progress}}%</span></div>
         <progress v-if="!cancelling&&cloneJob?.total>0" :value="progress" max="100" aria-label="克隆进度"></progress>
         <progress v-else aria-label="正在处理"></progress>
         <p>{{cancelling?'清理完成后会通知你，其他仓库不受影响。':'收起后仍会继续下载。取消下载会清理这次克隆产生的临时文件。'}}</p>
@@ -553,38 +619,29 @@ onBeforeUnmount(()=>{
         </div>
       </template>
       <template v-if="modal==='help'">
-        <h2>使用云笺 Workspace</h2>
+        <BayHeading title="使用云笺" kicker="Workspace  ·  使用说明"/>
         <div class="help-body">
           <h3>选择仓库</h3>
-          <p>滑动书架或轻点书脊选书，再点封面查看目录。「继续编辑」回到上次的文件。点右上角加号可从 GitHub 克隆或新建本地仓库。</p>
+          <p>滑动书架或轻点书脊选书，再点封面翻开目录。「继续阅读」或「继续编辑」回到上次的文件。点右上角加号可从 GitHub 克隆或新建本地仓库。</p>
+          <h3>阅读和书签</h3>
+          <p>点侧栏的「大纲」跳转章节。手动浏览大纲会暂停跟随，点定位图标恢复。点文件右侧的书签标记常用文稿，再点「项目文件」旁的书签筛选。</p>
+          <h3>账号和动效</h3>
+          <p>点「云笺」里的 GitHub 账号可更换令牌或断开连接。想直接切换页面，可关闭「界面动效」。</p>
           <h3>停止下载或清除副本</h3>
           <p>点「查看进度」可取消下载并清理临时文件。要移除已下载的仓库，点左上角「云笺 → 管理仓库」，再点对应仓库右侧的删除图标。请先推送或备份要保留的内容。</p>
           <h3>在仓库间切换</h3>
-          <p>打开文件后，点侧边栏上方的仓库名切换，或点左上角返回首页。切换前可以保存修改或将草稿暂存在本机。</p>
+          <p>打开文件后，点顶部的封面或文件名切换仓库。点左上角的返回箭头可以回到目录，再点一次回到书架。切换前可以保存修改或将草稿暂存在本机。</p>
           <h3>保存与同步</h3>
           <p>打开仓库后点「Git 同步」拉取更新。编辑后先保存，在同步面板勾选文件并提交。点「推送到 GitHub」核对目标分支和提交记录，确认后才会更新远端。</p>
         </div>
       </template>
-      <template v-if="modal==='account'">
-        <div class="modal-symbol"><Github/></div>
-        <h2>{{owner?'已连接 '+owner:'连接 GitHub'}}</h2>
-        <p v-if="owner">刷新首页可获取最新授权清单。提交使用你的 GitHub 用户名和隐私邮箱。断开后会清除本机令牌，已克隆的仓库仍保留在平板上。</p>
-        <p v-else>连接后可以克隆私有仓库、查看授权清单和推送改动。浏览公开仓库无需连接。</p>
-        <div class="help-body">
-          <h3>如何连接</h3>
-          <p>在 GitHub 创建细粒度个人访问令牌，仅选择需要的仓库。将 Contents 设为只读或读写，复制令牌，回到云笺粘贴到系统输入框。</p>
-          <a class="inline-link" href="https://github.com/settings/personal-access-tokens/new?name=Yunjian%20Workspace&amp;contents=write&amp;metadata=read" target="_blank" rel="noopener noreferrer">在 GitHub 创建令牌 <ExternalLink :size="14"/></a>
-          <p>令牌通过 Android Keystore 加密，仅供本机连接 GitHub。请勿将它发给他人。</p>
-        </div>
-        <div class="dialog-actions">
-          <button v-if="owner" class="secondary" :disabled="working" @click="account(true)"><LogOut/>断开连接</button>
-          <button class="primary" :disabled="working" @click="account(false)"><LoaderCircle v-if="working" class="spin"/><Github v-else/>{{owner?'更换令牌':'输入令牌'}}</button>
-        </div>
-      </template>
+      <AccountCard v-if="modal==='account'" :owner="owner" :remote="remoteCount" :local-clones="localClones"
+        :refreshed="lastCatalog" :loading="refreshing" :error="error" :busy="working" :confirm="signingOut"
+        :feedback="authNote" :return-label="returnLabel"
+        @connect="account()" @disconnect="account(true)" @confirm="signingOut=$event;error=''"
+        @refresh="refreshCatalog" @browse="discover(null,'remote')" @return="dismiss"/>
       <template v-if="modal==='update'">
-        <div class="modal-symbol"><PackageOpen/></div>
-        <h2>云笺 Workspace</h2>
-        <p>Android 平板版 · 当前版本 {{version}}</p>
+        <BayHeading :icon="PackageOpen" title="云笺 Workspace" :kicker="'Android 平板版 · 当前版本 '+version"/>
         <div class="help-body">
           <h3>{{checking?'正在检查更新…':update?(update.newer?'发现新版本 '+update.versionName:'已是最新版本'):'版本与更新'}}</h3>
           <p v-if="update?.newer">安装包 {{size(update.bytes)}}。云笺会下载、校验并交给安卓更新，保留本机仓库。若系统要求，请允许云笺安装应用或点「更新」。</p>
@@ -600,7 +657,7 @@ onBeforeUnmount(()=>{
           <button v-else class="primary" @click="checkUpdate" :disabled="working||checking"><RefreshCw :class="{spin:checking}"/>{{checking?'正在检查':'检查更新'}}</button>
         </div>
       </template>
-      <div v-if="error && (modal==='account'||modal==='update')" class="repo-warning" role="alert"><CircleAlert :size="17"/>{{error}}</div>
+      <div v-if="error && modal==='update'" class="repo-warning" role="alert"><CircleAlert :size="17"/>{{error}}</div>
     </div>
   </dialog>
   <Transition name="fade"><div class="toast" v-if="notice&&!modal" role="status"><Check/>{{notice}}</div></Transition>

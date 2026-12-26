@@ -1,8 +1,6 @@
 /* Git review panel */
 .toolbar .git-launch{padding-inline:12px;color:var(--deep);position:relative}
 .git-launch.hasUpdate::after{content:"";position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:#ed9952;border:2px solid var(--surface)}
-.sidebar-foot button.branch{height:40px;padding-inline:4px;border-radius:7px}
-@media (hover:hover){.sidebar-foot button.branch:hover{color:#fff;background:#ffffff10}}
 .gs-dialog{
   width:min(640px,calc(100vw - 44px));max-width:100%;max-height:none;margin:auto;
   padding:0;border:0;color:var(--ink);background:var(--surface);border-radius:21px;

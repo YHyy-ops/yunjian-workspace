@@ -64,11 +64,11 @@ class Hub implements GitOps.Host {
         } finally { c.disconnect(); }
     }
 
-    void connect(String value) throws Exception {
+    JSONObject verifyAccount(String value) throws Exception {
         require(value != null && value.matches("(github_pat_|ghp_)[A-Za-z0-9_]{20,250}"), 400,
                 "请输入 GitHub 个人访问令牌，请勿输入账号密码");
         JSONObject user = new JSONObject(get("/user", value, false));
-        session.connect(json("login", user.getString("login"), "id", user.getLong("id")), value);
+        return json("login", user.getString("login"), "id", user.getLong("id"));
     }
 
     JSONObject format(JSONObject repo) throws Exception {

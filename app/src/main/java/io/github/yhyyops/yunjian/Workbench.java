@@ -55,8 +55,11 @@ final class Workbench {
     }
 
     synchronized void connect(String token) throws Exception {
+        // Verification must not invalidate the previous account's offline
+        // catalog. Once verified, clear it before switching identities.
+        JSONObject account = hub.verifyAccount(token);
         Files.deleteIfExists(cache);
-        hub.connect(token);
+        hub.session.connect(account, token);
     }
 
     private JSONObject newLocal(String name, boolean welcome) throws Exception {
@@ -184,7 +187,8 @@ final class Workbench {
                 if (!names.contains(p.getString("fullName").toLowerCase(Locale.ROOT))) all.put(p);
             }
         }
-        return json("canClone", true, "repositories", all, "login", hub.session.identity().optString("login"),
+        long catalogTime = signed && Files.isRegularFile(cache) ? cache.toFile().lastModified() : 0;
+        return json("catalogTime", catalogTime, "canClone", true, "repositories", all, "login", hub.session.identity().optString("login"),
                 "version", version, "versionCode", code, "removed", pendingRemovals(),
                 "download", downloading() ? job.info() : null);
     }
