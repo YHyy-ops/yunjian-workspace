@@ -337,6 +337,18 @@ final class Workbench {
             case "reviewRemoval": return reviewRemoval(id, project, local);
             case "removeLocal": return removeLocal(id, project, data);
             case "list": return json("branch", project.getString("branch"), "files", local.list());
+            case "shelf":
+                int count = local.count();
+                if (project.optBoolean("offline") && !Files.exists(local.tree.resolve(".git")))
+                    return json("count", count, "changes", count);
+                prepareGit();
+                return json("count", count, "changes", new GitOps(local, project, hub, null).badges().length());
+            case "excerpts": return local.excerpts(data.getJSONArray("paths"));
+            case "badges":
+                if (project.optBoolean("offline") && !Files.exists(local.tree.resolve(".git")))
+                    return local.initialBadges();
+                prepareGit();
+                return new GitOps(local, project, hub, null).badges();
             case "text": return local.text(params.getString("path"));
             case "word": return local.word(params.getString("path"));
             case "create": case "save":
@@ -359,14 +371,14 @@ final class Workbench {
     }
 
     static final String GUIDE = "# 你好，云笺\n\n"
-        + "这里是你平板上的第一个本地仓库。点上方的 **编辑**，写下想法，然后轻点 **保存**。"
+        + "这里是你平板上的第一个本地仓库。点上方的 **写作**，写下想法，然后轻点 **保存**。"
         + "你可以离线使用这个仓库。\n\n"
         + "## 今天的计划\n\n"
-        + "- 在左侧新建 Markdown 笔记或代码文件\n"
+        + "- 在目录里新建 Markdown 笔记或代码文件\n"
         + "- 切到分栏模式，边写边预览\n"
         + "- 打开「Git 同步」，勾选文件，创建一次本地提交\n\n"
         + "## 把 GitHub 项目带到平板\n\n"
-        + "点左上角回到首页，在右上角连接 GitHub。点「添加仓库」，输入仓库地址并确认克隆。"
+        + "回到书架，点左上角的「云笺」连接 GitHub。点右上角的加号，输入仓库地址并确认克隆。"
         + "有了本地副本，即使断网也能继续工作。\n\n"
         + "> 保存、提交和推送是三步独立操作。卸载应用或清除数据前，请先推送改动或导出文件。\n\n"
         + "## 试试数学公式\n\n"

@@ -1,15 +1,20 @@
 """Build the Android package using the official SDK command-line tools."""
 import argparse
+import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
 from xml.etree import ElementTree
 import zipfile
+
+from verify_release import CERT
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -26,6 +31,35 @@ def run(*argv, **kw):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@contextmanager
+def signing_key(path, encoded, password):
+    """Expose the release password only to keytool and apksigner."""
+    if not password or bool(path) == bool(encoded):
+        sys.exit('Set YUNJIAN_PASSWORD and exactly one of YUNJIAN_STORE or YUNJIAN_STORE_B64.')
+    with tempfile.TemporaryDirectory() as folder:
+        store = Path(path).resolve() if path else Path(folder).resolve() / 'signing.p12'
+        if ROOT in store.parents:
+            sys.exit('Use a release keystore outside the repository.')
+        if encoded:
+            try:
+                data = base64.b64decode(''.join(encoded.split()), validate=True)
+            except ValueError:
+                sys.exit('Invalid Base64 release keystore.')
+            store.touch(mode=0o600, exist_ok=False)
+            store.write_bytes(data)
+        if not store.is_file():
+            sys.exit('Missing release keystore.')
+        env = dict(os.environ, YUNJIAN_PASSWORD=password)
+        result = subprocess.run(['keytool', '-exportcert', '-alias', 'yunjian', '-keystore',
+                                 str(store), '-storepass:env', 'YUNJIAN_PASSWORD'],
+                                env=env, capture_output=True)
+        if result.returncode:
+            sys.exit('Unable to read signing certificate. Check the keystore, password and alias.')
+        if hashlib.sha256(result.stdout).hexdigest() != CERT:
+            sys.exit('Certificate mismatch. This key cannot upgrade existing installations.')
+        yield store, env
 
 
 def dependencies(test):
@@ -94,6 +128,13 @@ def tests(args, libs, tmp):
 
 
 def main(args):
+    # Web builds, tests and other subprocesses never need signing credentials.
+    key = tuple(os.environ.pop(k, '') for k in
+                ('YUNJIAN_STORE', 'YUNJIAN_STORE_B64', 'YUNJIAN_PASSWORD'))
+    if args.check_signer:
+        with signing_key(*key):
+            print('Official signing certificate verified.')
+        return
     OUT.mkdir(exist_ok=True)
     check = args.test or args.serve or args.github
     libs = list(dependencies(check))
@@ -116,12 +157,8 @@ def main(args):
             run('npm', 'run', 'build')
         if not Path('dist/index.html').exists():
             sys.exit('Missing dist/index.html')
-        if args.release:
-            store = Path(os.environ['YUNJIAN_STORE']).resolve()
-            alias = 'yunjian'
-            if not store.is_file() or ROOT in store.parents or not os.environ.get('YUNJIAN_PASSWORD'):
-                sys.exit('Use an external release keystore and set YUNJIAN_PASSWORD.')
-        else:
+        production = args.release or args.unsigned
+        if not production:
             store = OUT / 'debug.p12'
             alias = 'debug'
             os.environ['YUNJIAN_PASSWORD'] = 'android'
@@ -133,7 +170,7 @@ def main(args):
         aligned = tmp / 'aligned.apk'
         aapt = tools / 'aapt2'
         run(aapt, 'compile', '--dir', APP / 'res', '-o', tmp / 'res.zip')
-        more = [] if args.release else ['--debug-mode', '--rename-manifest-package', PACKAGE + '.debug']
+        more = [] if production else ['--debug-mode', '--rename-manifest-package', PACKAGE + '.debug']
         run(aapt, 'link', '-o', unsigned, '-I', platform, '--manifest', mf, '-A', 'dist',
             '--min-sdk-version', 28, '--target-sdk-version', 35, *more, tmp / 'res.zip')
         android_dex(sorted((APP / 'java').rglob('*.java')), libs, platform, tools, tmp)
@@ -146,12 +183,25 @@ def main(args):
                     for entry in archive.namelist():
                         if entry.endswith('.properties') and entry.startswith('org/eclipse/jgit/'):
                             apk.writestr(entry, archive.read(entry))
-        name = 'Yunjian-Workspace-' + version + ('' if args.release else '-debug')
+        suffix = '-unsigned' if args.unsigned else ('' if args.release else '-debug')
+        name = 'Yunjian-Workspace-' + version + suffix
         dest = OUT / (name + '.apk')
         run(tools / 'zipalign', '-f', '-P', 16, 4, unsigned, aligned)
-        run(tools / 'apksigner', 'sign', '--ks', store, '--ks-key-alias', alias,
-            '--ks-pass', 'env:YUNJIAN_PASSWORD', '--v4-signing-enabled', 'false',
-            '--out', dest, aligned)
+        if args.unsigned:
+            run(tools / 'zipalign', '-c', '-P', 16, 4, aligned)
+            shutil.copyfile(aligned, dest)
+            print('For offline signing only:', dest, digest(dest))
+            return
+
+        def sign(keystore, key_alias, env):
+            run(tools / 'apksigner', 'sign', '--ks', keystore, '--ks-key-alias', key_alias,
+                '--ks-pass', 'env:YUNJIAN_PASSWORD', '--v4-signing-enabled', 'false',
+                '--out', dest, aligned, env=env)
+        if args.release:
+            with signing_key(*key) as (store, env):
+                sign(store, 'yunjian', env)
+        else:
+            sign(store, alias, os.environ)
         run(tools / 'zipalign', '-c', '-P', 16, 4, dest)
         run(tools / 'apksigner', 'verify', '--verbose', '--print-certs', dest)
         sha = digest(dest)
@@ -166,6 +216,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--release', action='store_true')
+    group.add_argument('--unsigned', action='store_true', help='Prepare an aligned production APK for offline signing only')
+    group.add_argument('--check-signer', action='store_true', help='Verify the official signing certificate without building')
     group.add_argument('--test', action='store_true')
     group.add_argument('--serve', action='store_true')
     group.add_argument('--github', action='store_true')

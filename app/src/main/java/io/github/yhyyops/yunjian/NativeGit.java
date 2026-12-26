@@ -244,7 +244,7 @@ final class NativeGit {
         Button button = new Button(owner);
         button.setText(title);
         button.setAllCaps(false);
-        button.setTextColor(0xff4354da);
+        button.setTextColor(0xff235ae6);
         button.setBackgroundResource(android.R.drawable.list_selector_background);
         button.setPadding(dp(8), 0, dp(8), 0);
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);

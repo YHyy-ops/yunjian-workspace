@@ -41,7 +41,7 @@ const style=HighlightStyle.define([
   {tag:[t.bool,t.number,t.null,t.literal],color:'var(--code-number)'},
   {tag:[t.string,t.regexp,t.special(t.string),t.attributeValue],color:'var(--code-str)'},
   {tag:[t.propertyName,t.attributeName],color:'var(--code-prop)'},
-  {tag:t.heading,color:'var(--deep)',fontWeight:'700'},
+  {tag:t.heading,color:'var(--ink)',fontWeight:'700'},
   {tag:t.strong,color:'var(--ink)',fontWeight:'700'},
   {tag:t.emphasis,fontStyle:'italic'},
   {tag:[t.url,t.link],color:'var(--code-prop)'},

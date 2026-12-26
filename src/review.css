@@ -1,0 +1,214 @@
+.workspace.git-active>:is(.writing-room,.book-directory,.sidebar,.shade){visibility:hidden}
+.yb .gs-dialog.review-room{
+  --card-edge:1px solid #1b385314;--drop:0 2px 4px #1b385307,0 10px 26px -8px #172d4019;
+  --review-pad:clamp(14px,2.1vw,34px);--corner:17px;--code-size:clamp(12px,1.35vw,16px);
+  width:100%;height:var(--screen);position:fixed;inset:var(--screen-top,0) 0 auto;max-height:none;max-width:none;margin:0;
+  border-radius:0;background:transparent;box-shadow:none;color:#17233b;overflow:hidden;font-family:var(--ui);
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
+}
+.yb .review-room::backdrop{background:#edf4ff17;backdrop-filter:none}
+.review-frame{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0}
+.git-heading h2{font-size:21px;margin:0;letter-spacing:-.03em}
+.git-heading .git-icon,.remote-bar a,.git-side-head b,.git-side-head svg,.commit-heading>div{color:var(--deep)}
+.git-heading .jb-slab{width:24px;height:32px}
+.git-heading strong{font-size:16px;max-width:38vw}
+.git-heading .jb-strip{flex:none}
+.git-feedback.gs-alert{flex:none;margin:8px var(--review-pad) 0;padding:6px 12px;min-height:39px;max-height:18vh;overflow:auto;line-height:1.45}
+.git-feedback.gs-alert button{padding:3px}
+.remote-bar{
+ display:flex;align-items:center;gap:10px;padding:12px var(--review-pad) 0;
+ max-width:1600px;margin:0 auto;width:100%;flex:none
+}
+.remote-bar a{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;min-width:0;max-width:38%;padding-left:5px}
+.remote-bar a svg{width:17px;height:17px}
+.remote-bar a svg:last-child{width:13px;height:13px}
+.remote-bar .gs-status{white-space:nowrap;min-width:0}
+.remote-bar .jb-action,.remote-bar .jb-sub{font-size:13px;min-height:38px;padding:0 1.35em}
+.git-columns{
+  --side:clamp(294px,32vw,470px);
+  display:grid;min-width:0;min-height:0;flex:1;
+  grid-template-columns:var(--side) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) auto;
+  grid-template-areas:"list patch" "compose patch";
+  max-width:1600px;width:100%;margin:0 auto;padding:var(--review-pad);column-gap:var(--review-pad)
+}
+.git-sidebar,.git-paper,.local-compose{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:var(--card-edge);border-radius:var(--corner);background:#fffffff0;box-shadow:var(--drop)}
+.git-sidebar{grid-area:list}
+.git-paper{grid-area:patch}
+.git-work:not(.no-compose) .git-sidebar{border-bottom:0;border-radius:var(--corner) var(--corner) 0 0}
+.git-side-head,.patch-title{
+  flex:none;min-height:clamp(51px,5.3vw,66px);display:flex;align-items:center;gap:10px;padding:0 17px;
+  color:#536278;border-bottom:1px solid var(--line);font-size:13px;background:#fcfdffe6
+}
+.git-side-head b{font:640 15px var(--yb-mono);min-width:0;max-width:52%;flex-shrink:1}
+.git-side-head>span{flex:none;white-space:nowrap}
+.git-side-head .jgrow{flex:1}
+.git-side-head svg{width:17px;height:17px}
+.select-all{font-size:12px;color:var(--deep);flex:none;min-height:40px}
+.change-list,.commit-log,.patch-lines{min-height:0;overflow:auto;flex:1;overscroll-behavior:contain;scrollbar-width:thin}
+.change-list,.commit-log{padding:10px}
+.change-row{display:flex;align-items:center;gap:8px;padding:0 10px 0 2px;border:1px solid transparent;border-radius:10px}
+.change-row.chosen,.commit-log .gs-entry[aria-pressed=true]{background:#ecf2ff;border-color:#c2d0f4}
+.change-row input{appearance:auto;flex:none;margin:0;width:17px;height:17px;accent-color:#275fe5;cursor:pointer;box-sizing:content-box;border:10px solid transparent}
+.change-row button{flex:1;gap:9px;text-align:left;min-height:49px;justify-content:start;color:var(--ink)}
+.change-row button span.one-line{direction:rtl;text-align:left;unicode-bidi:plaintext;font-weight:520;font-size:14px}
+.change-row button svg{width:16px;height:16px;margin-left:auto;color:#65758c}
+.change-row small{flex:none;color:#225be3}
+.git-note{padding:9px;color:var(--sub);line-height:1.5;font-size:12px}
+.local-compose{
+ grid-area:compose;padding:14px;gap:10px;border-radius:0 0 var(--corner) var(--corner);
+ background:#fbfcfff7;overflow:auto;max-height:43vh
+}
+.local-compose label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:610}
+.local-compose label span,.local-compose small,.local-compose details{color:#58667b;font-size:12px;line-height:1.4;font-weight:440}
+.local-compose textarea{
+  border:1px solid #cbd5e6;line-height:1.5;padding:10px 12px;border-radius:11px;font-size:15px;
+  color:var(--ink);font-family:inherit;width:100%;background:#fff;resize:none;min-height:48px;max-height:85px;flex:none
+}
+.local-compose textarea:focus{outline:2px solid #467aff;outline-offset:-1px}
+.local-compose small{display:block;text-align:center}
+.local-compose .jb-action{font-size:14px;min-height:44px}
+.local-compose .jb-action:disabled{opacity:.57;box-shadow:none}
+.local-compose details{overflow-wrap:anywhere;text-align:center}
+.local-compose summary{display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.patch-view{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
+.patch-title{color:var(--ink);font-size:clamp(14px,1.55vw,17px)}
+.patch-title strong{font-weight:620}
+.patch-title>svg{color:var(--accent)}
+.patch-title .jb-icon{margin-right:-7px}
+.patch-title .jb-icon svg{width:16px;height:16px}
+.patch-tally{font:580 13px/1.2 var(--yb-mono);color:#c23854;word-spacing:8px;white-space:nowrap}
+.patch-tally b{color:#077751}
+.patch-lines{position:relative;min-height:0;background:white;padding:12px 0 28px;user-select:text}
+.patch-lines:focus{outline:none}
+.patch-lines:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.patch-line{display:grid;grid-template-columns:3.2em 3.2em 2em minmax(0,1fr);font:400 var(--code-size)/1.8 var(--yb-mono);border-left:3px solid transparent;padding:5px 1.2em 5px 0;color:#33435c}
+.patch-line span,.patch-line b{text-align:center;color:#75849e;font-size:.86em;line-height:2.06;user-select:none}
+.patch-line code{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font:inherit;tab-size:4}
+.patch-line.gs-in{color:#065c42;background:#def6ed;border-left-color:#16ab7c}
+.patch-line.gs-out{color:#9d2d45;background:#ffeaee;border-left-color:#f06078}
+.patch-line:is(.gs-in,.gs-out) b,.patch-line:is(.gs-in,.gs-out) span{color:inherit}
+.patch-hunk.skipped .patch-line:is(.gs-in,.gs-out){border-left-color:#a0adbf}
+.patch-mark{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:37px;padding:5px 16px;font:500 12px var(--yb-mono);background:#f4f7fb;color:#576881}
+.reviewing .patch-mark{background:#e5eeff;color:#144fc8}
+.patch-note{padding:10px 17px;font-size:13px;color:var(--sub)}
+.patch-decide{display:flex;align-items:center;gap:8px;min-height:62px;flex:none;padding:6px 15px;border-top:1px solid var(--line);color:var(--sub);font-size:13px;white-space:nowrap}
+.patch-decide button{height:37px;padding-inline:13px;border-radius:25px;background:#fff;box-shadow:0 0 0 1px var(--line),0 3px 8px #2233550c;font-weight:550}
+.patch-decide button[aria-pressed=true]{color:var(--deep);background:#ebf1ff;box-shadow:0 0 0 1px #dfe9ff}
+.patch-decide button.skip-patch[aria-pressed=true]{color:#424f6a;background:#e8edf4}
+.patch-decide svg{width:15px;height:15px}
+.patch-decide button.patch-step{width:29px;padding:0;box-shadow:none;height:35px}
+.patch-current{font:550 12px var(--yb-mono)}
+.git-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px 15px;flex:1;min-height:0;overflow:auto;text-align:center;font-size:14px;color:var(--sub)}
+.git-empty>svg{width:28px;height:28px;flex:none;color:var(--accent)}
+.git-empty small{font-size:12px;color:var(--sub)}
+.git-empty .last-commit{width:min(396px,95%);text-align:left;justify-content:flex-start;flex:none;padding:9px 15px}
+.git-past,.git-work.no-compose{grid-template-rows:minmax(0,1fr);grid-template-areas:"list patch"}
+.commit-log .gs-entry{position:relative;width:100%;gap:13px;padding:14px;border-radius:10px;border:1px solid transparent;text-align:left;justify-content:flex-start}
+.commit-log .gs-entry i{width:8px;height:8px;border:1.5px solid #647590;border-radius:50%;position:relative;flex:none}
+.commit-log .gs-entry[aria-pressed=true] i{background:var(--accent);border:0;box-shadow:0 0 0 4px #165ad31c}
+.commit-log .gs-entry>span{min-width:0;display:block}
+.commit-log .gs-entry strong,.commit-heading strong{font-weight:610;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.commit-log .gs-entry small{display:flex;align-items:center;gap:10px}
+.commit-log .gs-entry code{padding:0;background:none;color:var(--sub)}
+.commit-log .gs-entry[aria-pressed=true] code{color:var(--deep)}
+.commit-heading{display:flex;gap:9px;flex-direction:column;align-items:flex-start;padding:18px 22px;flex:none;border-bottom:1px solid var(--line);max-height:38%;overflow:auto}
+.commit-heading div{display:flex;align-items:center;gap:10px;font-size:12px}
+.commit-heading time,.commit-heading small{color:var(--sub)}
+.commit-heading strong{font-size:clamp(15px,1.7vw,20px);line-height:1.45}
+.commit-heading label,.commit-heading select{max-width:100%;color:var(--ink)}
+.commit-heading select{padding:7px;background:#fff;border-radius:8px;border:1px solid var(--line);font-size:13px}
+.git-sidebar .history-back{margin:12px}
+.remote-confirm{display:flex;flex-direction:column;min-height:0;margin:var(--review-pad) auto;width:min(730px,94vw);background:#fff;border-radius:var(--corner);box-shadow:var(--drop);overflow:hidden}
+.remote-confirm .gs-footer{justify-content:flex-end}
+@media(hover:hover){.change-row:not(.chosen):hover,.commit-log .gs-entry:not([aria-pressed=true]):hover{background:#f5f7fc}}
+@media(max-width:875px){
+ .git-columns{--side:clamp(240px,37vw,316px)}
+ .git-side-head{padding-inline:12px;gap:7px}
+ .git-side-head b{font-size:14px}
+ .patch-title{padding-inline:12px}
+ .patch-line{grid-template-columns:2.35em 2.35em 1.7em minmax(0,1fr);padding-right:.8em}
+ .patch-decide{gap:6px;font-size:12px;padding:5px 10px;min-height:53px}
+ .patch-decide button{padding-inline:11px}
+ .patch-decide button.patch-step{width:23px}
+ .local-compose{padding:12px;gap:8px}
+ .local-compose details{display:none}
+ .change-row button span.one-line{font-size:13px}
+ .commit-heading{padding:14px;gap:6px}
+}
+@media(max-width:675px){
+ .yb .gs-dialog.review-room{--review-pad:12px;--corner:13px}
+ .git-heading{gap:4px;min-height:60px;padding:0 10px}
+ .git-heading :is(.git-icon,.jb-slab,.shelf-divider){display:none}
+ .git-heading h2{font-size:17px;white-space:nowrap}
+ .git-heading strong{font-size:13px;min-width:0;max-width:30vw}
+ .git-heading .jb-icon{width:36px;min-width:36px;min-height:40px}
+ .git-heading .jb-strip button{font-size:13px;padding-inline:12px;min-height:36px}
+ .git-heading .jb-strip{gap:0}
+ .remote-bar{padding-top:7px;gap:6px}
+ .remote-bar a{display:none}
+ .remote-bar .gs-status{font-size:12px}
+ .remote-bar .jb-sub,.remote-bar .jb-action{padding:0 11px;gap:4px;min-height:36px;font-size:13px}
+ .git-feedback.gs-alert{font-size:12px;max-height:12vh;margin-top:6px;padding:4px 12px;min-height:34px}
+ .git-columns.git-work,.git-columns.git-past{
+   grid-template-areas:"list" "patch" "compose";grid-template-columns:minmax(0,1fr);
+   grid-template-rows:clamp(106px,21vh,205px) minmax(170px,1fr) auto;gap:10px;overflow:auto
+ }
+ .git-columns.git-past,.git-columns.git-work.no-compose{grid-template-rows:clamp(126px,28vh,250px) minmax(235px,1fr)}
+ .git-side-head,.patch-title{min-height:45px;gap:9px;font-size:13px}
+ .git-sidebar,.git-work:not(.no-compose) .git-sidebar{border-radius:var(--corner);border:var(--card-edge)}
+ .git-side-head svg{width:15px;height:15px}
+ .git-sidebar .history-back{display:none}
+ .change-row button{min-height:40px}
+ .change-row{gap:8px}
+ .change-list,.commit-log{padding:5px 9px}
+ .commit-log .gs-entry{padding:7px 12px;gap:12px}
+ .commit-log .gs-entry strong{font-size:13px}
+ .commit-log .gs-entry small{margin-top:2px;font-size:11px}
+ .patch-title .jb-icon{height:38px;min-height:38px;min-width:34px;width:34px}
+ .patch-lines{padding:6px 0 14px}
+ .patch-line{grid-template-columns:2.2em 2.2em 1.6em minmax(0,1fr);padding-block:4px}
+ .patch-tally{font-size:12px;word-spacing:4px}
+ .local-compose{border-radius:var(--corner);gap:8px;padding:12px 14px;max-height:none}
+ .local-compose textarea{flex:none;height:44px;min-height:44px;font-size:16px}
+ .local-compose .jb-action{min-height:41px}
+ .local-compose small{font-size:11px}
+ .commit-heading small{font-size:11px}
+ .commit-heading select{padding:4px 6px}
+ .git-empty{gap:9px;padding:10px 15px}
+ .git-empty .last-commit:nth-of-type(n+2){display:none}
+ .remote-confirm .gs-scroll{padding:18px 14px}
+ .remote-confirm .gs-footer{padding:10px 14px;gap:9px}
+}
+@media(max-width:375px){
+ .git-heading{padding-inline:4px;min-height:54px;gap:1px}
+ .git-heading strong{display:none}
+ .git-heading .jb-strip button{padding-inline:9px;font-size:12px}
+ .yb .gs-dialog.review-room{--review-pad:8px}
+ .patch-decide{padding:5px 8px;gap:3px;font-size:12px}
+ .patch-decide button{padding-inline:8px;gap:3px}
+ .patch-decision{max-width:6.5em;overflow:hidden;text-overflow:ellipsis}
+ .patch-decide button.patch-step{width:21px}
+ .local-compose{gap:6px;padding:10px}
+ .local-compose .jb-action,.local-compose textarea{height:40px;min-height:40px}
+}
+@media(max-height:660px){
+ .local-compose small,.local-compose details{display:none}
+ .local-compose{padding:9px 12px;gap:6px;max-height:none}
+ .local-compose textarea,.local-compose .jb-action{min-height:39px;height:39px;padding-block:6px}
+ .git-heading{min-height:52px}
+ .git-side-head,.patch-title{min-height:41px}
+ .change-list{padding-block:4px}
+ .patch-decide{min-height:46px;padding-block:4px}
+ .patch-decide button{height:34px}
+ .git-empty{justify-content:flex-start}
+}
+@media(max-height:490px) and (min-width:676px){
+ .review-room .git-columns{overflow:auto;grid-template-rows:minmax(108px,1fr) auto}
+ .git-columns.no-compose,.git-columns.git-past{grid-template-rows:minmax(170px,1fr)}
+ .local-compose{padding:7px 10px}
+ .local-compose label{font-size:12px}
+ .yb .gs-dialog.review-room{--review-pad:8px}
+ .git-heading{min-height:46px}
+ .remote-bar{padding-top:4px}
+}

@@ -168,6 +168,7 @@ public final class CoreTests {
         try (Git bare = Git.init().setBare(true).setInitialBranch("main").setDirectory(base.resolve("origin.git").toFile()).call()) {
             check(bare.getRepository().isBare(), "isolated bare remote");
         }
+        partialTests(new Device("partial"));
         Device a = new Device("A");
         check(a.call("check").getString("head").isEmpty(), "empty remote");
         a.writeFile("文档.md", "first\n");
@@ -231,6 +232,96 @@ public final class CoreTests {
         Device c = new Device("C");
         check(!Files.exists(c.files.resolve("notes.txt")), "deleted file submitted");
         streamingTests(b, c);
+    }
+
+    /** Check exact content, index preservation and read-only historical comparisons. */
+    static void partialTests(Device d) throws Exception {
+        String name = "章节/小路.md";
+        Files.createDirectories(d.files.resolve("章节"));
+        String original = "\ufeff原文\r\n中段\r\n末尾";
+        String edited = "\ufeff新文\r\n中段\r\n结尾\r\n";
+        Files.write(d.files.resolve(name), original.getBytes(UTF8));
+        d.commit(name);
+        String first = d.call("status").getString("head");
+        Files.write(d.files.resolve(name), edited.getBytes(UTF8));
+        d.writeFile("另一项.txt", "一起提交\n");
+        d.writeFile("保留.txt", "应留在暂存区\n");
+        try (Git git = Git.open(d.files.tree.toFile())) {
+            git.add().addFilepattern("保留.txt").call();
+            JSONObject diff = d.ops.execute(d.select("diff", name));
+            check(diff.getBoolean("partial") && diff.getJSONArray("hunks").length() == 2,
+                    "separate edits can be selected independently");
+            check(d.ops.badges().getString(name).equals("M"), "read-only local change badge");
+            JSONObject request = d.select("commit", name);
+            JSONArray files = request.getJSONArray("files");
+            JSONObject row = files.getJSONObject(0);
+            row.put("hunks", new JSONArray());
+            reject(() -> d.ops.execute(request), 400, "empty hunk selection");
+            row.put("hunks", new JSONArray().put(100));
+            reject(() -> d.ops.execute(request), 400, "unknown hunk");
+            row.put("hunks", new JSONArray().put(0.25));
+            reject(() -> d.ops.execute(request), 400, "non-integer hunk");
+            row.put("hunks", new JSONArray().put(0));
+            Path attributes = d.files.tree.resolve(".gitattributes");
+            Files.write(attributes, "*.md filter=lfs\n".getBytes(UTF8));
+            check(!d.ops.execute(d.select("diff", name)).getBoolean("partial"), "no raw hunks for a filtered file");
+            reject(() -> d.ops.execute(request), 409, "filter added during review");
+            Files.write(attributes, "*.md text eol=lf\n".getBytes(UTF8));
+            check(!d.ops.execute(d.select("diff", name)).getBoolean("partial"), "no raw hunks with normalization");
+            Files.delete(attributes);
+            Files.write(d.files.resolve(name), "changed during review".getBytes(UTF8));
+            reject(() -> d.ops.execute(request), 409, "partial commit rejected if the file changed");
+            Files.write(d.files.resolve(name), edited.getBytes(UTF8));
+            files.put(d.select("commit", "另一项.txt").getJSONArray("files").getJSONObject(0));
+            String second = d.ops.execute(request).getString("commit");
+            org.eclipse.jgit.lib.Repository repo = git.getRepository();
+            check(string(GitPatch.blob(repo, repo.resolve("HEAD"), name)).equals("\ufeff新文\r\n中段\r\n末尾"),
+                    "partial commit preserves BOM, CRLF and missing final newline");
+            check(string(Files.readAllBytes(d.files.resolve(name))).equals(edited),
+                    "partial commit never changes working copy bytes");
+            check(git.status().call().getModified().contains(name), "skipped hunk remains unstaged");
+            check(git.status().call().getAdded().contains("保留.txt") &&
+                    GitPatch.blob(repo, repo.resolve("HEAD"), "保留.txt").length == 0,
+                    "unrelated staged file not included");
+            check(string(GitPatch.blob(repo, repo.resolve("HEAD"), "另一项.txt")).equals("一起提交\n"),
+                    "whole file included in mixed partial commit");
+            check(!d.ops.execute(d.select("diff", name)).getBoolean("partial"),
+                    "one remaining edit uses whole-file selection");
+            reject(() -> d.ops.execute(request), 409, "partial commit cannot replay at another HEAD");
+            JSONObject log = d.request("history", d.call("status"));
+            check(d.ops.execute(log).getJSONArray("entries").length() == 2, "local commit log");
+            check(d.ops.execute(log.put("hash", first)).getInt("total") == 1, "root commit compared with empty tree");
+            check(d.ops.execute(log.put("hash", second)).getInt("total") == 2, "first parent change summary");
+            JSONObject detail = d.ops.execute(log.put("path", name));
+            check(!detail.getBoolean("partial") && detail.getInt("plus") == 1 && detail.getInt("minus") == 1,
+                    "read-only history compares committed blobs only");
+            reject(() -> d.ops.execute(log.put("path", "保留.txt")), 404, "history refuses unrelated path");
+            reject(() -> d.ops.execute(log.put("path", "../.git/config")), 404, "history refuses hidden paths");
+            reject(() -> d.ops.execute(log.put("hash", "HEAD~1")), 404, "history accepts only verified commit ids");
+        }
+        GitPatch insert = GitPatch.compare("one\ntwo\nthree\n".getBytes(UTF8),
+                "zero\none\ntwo\n".getBytes(UTF8), true);
+        check(string(insert.selected(new JSONArray().put(0))).equals("zero\none\ntwo\nthree\n"),
+                "insertion retained without deletion");
+        check(string(insert.selected(new JSONArray().put(1))).equals("one\ntwo\n"),
+                "deletion retained without insertion");
+        GitPatch triple = GitPatch.compare("1\n-\n2\n-\n3\n".getBytes(UTF8),
+                "4\n-\n5\n-\n6\n".getBytes(UTF8), true);
+        reject(() -> triple.selected(new JSONArray().put(0).put(0)), 400, "duplicate hunk rejected");
+        check(GitPatch.describe(GitPatch.compare(new byte[]{0}, new byte[]{1},true)).has("notice"),
+                "binary preview blocked");
+        check(GitPatch.describe(GitPatch.compare(new byte[]{(byte)0xfe}, new byte[]{1},true)).has("notice"),
+                "invalid UTF-8 preview blocked");
+        StringBuilder large = new StringBuilder();
+        for (int i = 0; i < 530; i++) large.append(i).append('\n');
+        GitPatch clipped = GitPatch.compare("x\n-\n2\n".getBytes(UTF8), ("y\n-\n" + large).getBytes(UTF8),true);
+        check(GitPatch.describe(clipped).getBoolean("truncated"), "large textual diff clipped");
+        reject(() -> clipped.selected(new JSONArray().put(0)), 409, "cannot select blind edits from truncated diff");
+        check(d.files.excerpts(new JSONArray().put(name).put("../hidden.md").put("保留.txt")).length()==1,
+                "directory samples only visible Markdown");
+        JSONArray huge = new JSONArray();
+        for(int i = 0; i < 25; i++) huge.put(name);
+        reject(() -> d.files.excerpts(huge), 400, "directory samples bounded");
     }
 
     /** Exercise the actual packed-object stream, including Android's inflater close order. */
@@ -475,6 +566,12 @@ public final class CoreTests {
         Workbench desk = new Workbench(storage, host, "0.9.0", 9000);
         JSONObject p = desk.request("newLocal", json(), json("name", "新仓库"));
         JSONObject q = json("repo", p.getString("id"), "path", "README.md");
+        JSONObject counts = desk.request("shelf", q, json());
+        check(counts.getInt("count") == 1 && counts.getInt("changes") == 1 && counts.length() == 2,
+                "shelf returns counts without sending file contents or paths");
+        check(desk.request("badges", q, json()).getString("README.md").equals("A")
+                && !Files.exists(desk.files(p.getString("id")).tree.resolve(".git")),
+                "directory badges leave a new workspace uninitialized");
         reject(() -> desk.request("newLocal", json(), json("name", "新仓库")), 409, "duplicate local name blocked");
         reject(() -> desk.request("list", json("repo", "../"), json()), 400, "project traversal blocked");
         JSONObject file = desk.request("text", q, json());

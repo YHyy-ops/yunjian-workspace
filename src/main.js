@@ -6,4 +6,6 @@ import './style.css'
 import './paper.css'
 import './desk.css'
 import './home.css'
+import './daylight.css'
+import './covers.css'
 createApp(App).mount('#app')

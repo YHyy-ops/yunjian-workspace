@@ -1,10 +1,17 @@
 <script setup>
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, provide} from 'vue'
-import { ArrowDownUp, Sun, Moon, Pin, PinOff, IndentIncrease, IndentDecrease, FolderOpen, ChevronsUpDown, PanelLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Clock3, History,
+import { ArrowLeft, GitBranch, BookOpen, ArrowDownUp, Sun, Moon, Pin, PinOff, IndentIncrease, IndentDecrease, FolderOpen, ChevronsUpDown, PanelLeft, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Clock3, History,
   Download, FileInput, RotateCw, Search, Ellipsis, Columns2, PencilLine, Eye, Save, X, FilePlus2, Check,
   Heading, Bold, Italic, List, Link2, Image as ImageIcon, Sigma, Code, TextQuote, Undo2, Redo2, CloudCheck,
   CloudUpload, CloudOff, LoaderCircle, CircleHelp, ListTree, FileQuestion, ZoomIn, ZoomOut, CircleAlert,
   Maximize, Minimize, Minus, Plus, Copy, ArchiveRestore } from 'lucide-vue-next'
+import BookDirectory from './BookDirectory.vue'
+import BookCover from './BookCover.vue'
+import Segmented from './Segmented.vue'
+import SplitHandle from './SplitHandle.vue'
+import {two} from './books'
+import {capture,turnLeaf} from './pageTurn'
+import './writing.css'
 import Sidebar from './Sidebar.vue'
 import GitSync from './GitSync.vue'
 import Editor from './Editor.vue'
@@ -14,13 +21,28 @@ import FileIcon from './FileIcon.vue'
 import {scope,base,date,dir,downloadText,label,message,shortcuts,size,typeName,resolveRecord,entryFile} from './api'
 import {renderDoc} from './markdown'
 
-const props=defineProps({project:{type:Object,required:true},dark:Boolean})
-const emit=defineEmits(['home','switcher','theme'])
+const props=defineProps({project:{type:Object,required:true},dark:Boolean,book:Object,start:Object})
+const emit=defineEmits(['home','switcher','theme','view','cover'])
 const client=scope(props.project)
 provide('workspace',client)
 const {api,get,store,endpoint}=client
 const pinned=ref(get('pins',props.project.pins||[]))
 const noFiles=ref(false),syncOpen=ref(false),syncPanel=ref(),gitHint=ref(false)
+const directory=ref(['directory','git'].includes(props.start.mode)), contents=ref()
+const badges=shallowRef({}), last=ref(get('last',''))
+const view=computed(()=>syncOpen.value?'git':directory.value?'directory':'writer')
+watch(view,v=>emit('view',v),{immediate:true})
+let badgeRequest=0
+async function loadBadges(){
+  const seq=++badgeRequest
+  try{
+    const data=await api('badges')
+    if(seq===badgeRequest){
+      badges.value=data
+      gitHint.value=Object.keys(data).length>0
+    }
+  }catch{ /* The document remains available even if Git cannot read an index. */ }
+}
 function openGit(){
   if(busy.value||saving.value||syncOpen.value)return
   more.value=false
@@ -41,6 +63,7 @@ async function syncFiles(){
   const fresh=await api('list')
   files.value=fresh.files
   branch.value=fresh.branch
+  if(directory.value){noFiles.value=!fresh.files.length;return}
   if(dirty.value){changed.value=true;return}
   const same=fresh.files.find(f=>f.path===here.path)
   if(same){
@@ -51,9 +74,9 @@ async function syncFiles(){
   const first=pins.value[0]||entryFile(fresh.files)
   doc.value=null;text.value='';changed.value=false
   if(first)await openDoc({path:first.path},'replace')
-  else{noFiles.value=true;store('last',null);document.title=props.project.name+' · 云笺 Workspace'}
+  else{noFiles.value=true;last.value='';store('last',null);document.title=props.project.name+' · 云笺 Workspace'}
 }
-const width=ref(innerWidth), narrow=computed(()=>width.value<980), sidebarOpen=ref(width.value>=980)
+const width=ref(innerWidth), narrow=computed(()=>width.value<980), sidebarOpen=ref(false)
 const side=ref(), reader=ref(), editor=ref(), pdf=ref(), dialog=ref(), moreButton=ref(), filenameInput=ref(), findInput=ref()
 const files=shallowRef([]), branch=ref(''), doc=shallowRef(null), text=ref(''), mode=ref('read')
 const connected=ref(true), busy=ref(false), refreshing=ref(false), saving=ref(false), changed=ref(false)
@@ -86,7 +109,57 @@ const actions=[
   ['image','图片',ImageIcon],['math','公式',Sigma],['code','行内代码',Code]
 ]
 const symbols=['()','[]','{}','<>','""',"''",':',';','=','/','_','+','-']
-const modes=[['read','阅读',Eye],['split','分栏',Columns2],['edit','编辑',PencilLine]]
+const modes=computed(()=>[
+  ['edit','写作',PencilLine],...(width.value>=680?[['split','分栏',Columns2]]:[]),['read','阅读',BookOpen]
+])
+const ratio=ref(Math.max(32,Math.min(68,Number(get('split',50))||50)))
+const leading=ref([1.65,1.9,2.15].includes(get('leading'))?get('leading'):1.9)
+const panes=ref(), failedPhoto=ref(null), editMode=ref(get('write-mode','split'))
+const picturePaths=computed(()=>new Set(files.value.filter(f=>f.kind==='image').map(f=>f.path)))
+const chapters=computed(()=>files.value.filter(f=>f.kind==='md'))
+const chapter=computed(()=>chapters.value.findIndex(f=>f.path===path.value))
+const photoLayout=ref(get('photo-layout')==='inline'?'inline':'book')
+function setPhotoLayout(value) {
+  photoLayout.value=value
+  store('photo-layout',value)
+  nextTick(()=>reader.value?.measure())
+}
+const lead=computed(()=>photoLayout.value==='book'&&markdown.value&&mode.value==='read'&&rendered.value.lead?.path!==failedPhoto.value?rendered.value.lead:null)
+const chapterCode=computed(()=>two(chapter.value+1)+' / '+two(chapters.value.length))
+const spread=computed(()=>!!lead.value&&width.value-(sidebarOpen.value&&!narrow.value?310:0)>=680)
+const changeCount=computed(()=>Object.keys(badges.value).length)
+let swipe=null
+function startSwipe(e) {
+  swipe=null
+  if(!markdown.value||mode.value!=='read'||e.touches.length!==1||e.target.closest('a,button,pre,table,.katex-display,summary,input')||!window.getSelection()?.isCollapsed)return
+  const {clientX:x,clientY:y}=e.touches[0]
+  swipe={x,y,time:performance.now()}
+}
+function endSwipe(e) {
+  if(!swipe||e.touches.length||!window.getSelection()?.isCollapsed)return
+  const {clientX:x,clientY:y}=e.changedTouches[0]
+  const dx=x-swipe.x,dy=y-swipe.y
+  if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy)*1.8&&performance.now()-swipe.time<650)turn(dx<0?1:-1)
+  swipe=null
+}
+function turn(direction){
+  const nextChapter=chapters.value[chapter.value+direction]
+  if(!nextChapter||busy.value||mode.value!=='read')return
+  guard(async()=>{
+    const old=capture(panes.value)
+    await openDoc({path:nextChapter.path,mode:'read'})
+    if(path.value===nextChapter.path&&mode.value==='read'&&!modal.value)turnLeaf(old,panes.value,direction)
+  })
+}
+function resizeSplit(v) {
+  ratio.value=Math.max(32,Math.min(68,v))
+  nextTick(()=>{editor.value?.updateSize();reader.value?.measure()})
+}
+function setLeading(v) {
+  leading.value=v
+  store('leading',v)
+  nextTick(()=>reader.value?.measure())
+}
 const docReload=ref(0), wasEditing=ref(false)
 const previous=ref([]),next=ref([]),currentLine=ref(1),pdfPage=ref(1),pdfOutline=shallowRef([]),imgZoom=ref(1),imgError=ref(false)
 const rendered=shallowRef({html:'',headings:[]})
@@ -164,12 +237,13 @@ async function refresh(notify=false){
     }
     connected.value=true
     if(notify){
-      if(noFiles.value && r.files.length && !doc.value)await openDoc({path:entryFile(r.files).path},'replace')
+      if(!directory.value && noFiles.value && r.files.length && !doc.value)await openDoc({path:entryFile(r.files).path},'replace')
       alertUser('已刷新 · '+r.files.length+' 个文件')
     }
   }catch(e){
     connected.value=false
-    if(!doc.value)throw e
+    if(directory.value)setupError.value=message(e)
+    else if(!doc.value)throw e
     if(notify)alertUser(message(e),'error')
   }finally{refreshing.value=false}
 }
@@ -192,7 +266,7 @@ function draftFor(at){
 }
 function draw(){
   clearTimeout(drawTimer)
-  rendered.value=markdown.value?renderDoc(text.value,path.value,dimensions.value,endpoint):{html:'',headings:[]}
+  rendered.value=markdown.value?renderDoc(text.value,path.value,dimensions.value,endpoint,picturePaths.value):{html:'',headings:[]}
 }
 function edit(value,line){
   text.value=value
@@ -250,6 +324,7 @@ async function changeMode(to){
   if(to==='split'&&width.value<680)to='edit'
   if(to==='split'&&width.value<1230)sidebarOpen.value=false
   if(to!=='edit')draw()
+  if(to!=='read'){editMode.value=to;store('write-mode',to)}
   closeFind()
   if(to!=='read')wasEditing.value=true
   mode.value=to
@@ -271,6 +346,7 @@ async function save(){
     cache()
     connected.value=true
     gitHint.value=true
+    loadBadges()
     alertUser('已保存到本机')
     return !dirty.value
   }catch(e){
@@ -395,6 +471,7 @@ async function openDoc(target,nav='new',discard=false){
     if(draft && !matched && draft.text!==data.text)pendingDraft.value=draft
     text.value=matched?draft.text:data.text||''
     docReload.value++
+    failedPhoto.value=null
     doc.value=data
     pdfOutline.value=[]
     imgZoom.value=1;imgError.value=false;changed.value=false
@@ -408,7 +485,10 @@ async function openDoc(target,nav='new',discard=false){
     draw()
     if(matched)alertUser('已恢复上次未保存的草稿')
     if(discard||draft?.text===data.text)cache(false)
+    directory.value=false
+    last.value=at
     store('last',at)
+    store('last-read-only',!data.writable)
     noFiles.value=false
     document.title=base(at)+' · '+props.project.name+' · 云笺 Workspace'
     setupError.value=''
@@ -421,19 +501,62 @@ async function openDoc(target,nav='new',discard=false){
     if(pendingDraft.value)show('stale')
   }catch(e){
     if(e.name==='AbortError')return
-    if(doc.value)alertUser(message(e),'error')
+    if(doc.value||directory.value)alertUser(message(e),'error')
     else setupError.value=message(e)
   }finally{if(id===opening)busy.value=false}
+}
+function openEntry(item,edit=false){
+  if(!item||saving.value||busy.value)return
+  const mode=edit&&item.writable?(item.kind==='md'&&width.value>=680&&editMode.value!=='edit'?'split':'edit'):undefined
+  return openDoc({path:item.path,mode},'replace')
+}
+function resume() {
+  const current=files.value.find(f=>f.path===last.value)
+  const first=current||pins.value[0]||entryFile(files.value)
+  if(first)return openEntry(first,!!current&&props.start.mode!=='file')
+  directory.value=true
+  noFiles.value=true
+}
+async function reloadDirectory(notify=false){
+  setupError.value=''
+  await refresh(notify)
+  if(directory.value)loadBadges()
+}
+function showDirectory(){
+  guard(()=>{
+    storePosition()
+    closeFind()
+    more.value=false
+    focused.value=false
+    sidebarOpen.value=false
+    previous.value=[];next.value=[]
+    clearTimeout(drawTimer)
+    clearTimeout(saveTimer)
+    doc.value=null;text.value='';pendingDraft.value=null;changed.value=false
+    rendered.value={html:'',headings:[]}
+    directory.value=true
+    document.title=props.project.name+' · 云笺 Workspace'
+    reloadDirectory()
+  })
 }
 async function init(){
   setupError.value=''
   try{
     await refresh()
-    const current=files.value.find(f=>f.path===get('last'))
-    const first=current||pins.value[0]||entryFile(files.value)
-    if(first)await openDoc({path:first.path},'replace')
-    else noFiles.value=true
-
+    if(directory.value) {
+      if(props.start.mode==='git')openGit()
+      else loadBadges()
+      return
+    }
+    if(props.start.mode==='file'){
+      const f=files.value.find(f=>f.path===props.start.path)
+      if(f)return await openEntry(f)
+      directory.value=true
+      alertUser('文件已移动，请在目录中重新选择','error')
+      return
+    }
+    await resume()
+    loadBadges()
   }catch(e){setupError.value=message(e)}
 }
 async function reload(discard=false){
@@ -465,6 +588,7 @@ async function create(){
     const result=await api('create',{}, {path:file,text:content})
     files.value=[...files.value,result]
     gitHint.value=true
+    loadBadges()
     if(newCopy.value)cache(false)
     saving.value=false
     hide()
@@ -531,6 +655,7 @@ async function chooseFile(){
     if (result.cancelled) return
     files.value=[...files.value.filter(f=>f.path!==result.path),result]
     gitHint.value=true
+    loadBadges()
     await openDoc({path:result.path})
     alertUser('已导入 '+base(result.path))
   } catch(e){alertUser(message(e),'error')}
@@ -542,6 +667,11 @@ function download(){
 }
 function keys(e){
   if(document.querySelector('dialog[open]') || e.isComposing)return
+  if(directory.value){
+    if(e.key==='Escape')contents.value?.back()
+    if((e.metaKey||e.ctrlKey)&&['k','f'].includes(e.key.toLowerCase())){e.preventDefault();contents.value?.toggleSearch()}
+    return
+  }
   if(e.key==='Escape'){
     if(more.value)more.value=false
     else if(findOpen.value)closeFind()
@@ -557,9 +687,8 @@ function keys(e){
 }
 function outside(e){if(!moreButton.value?.contains(e.target))more.value=false}
 function layout(){
-  const was=narrow.value
   width.value=innerWidth
-  if(was!==narrow.value)sidebarOpen.value=!narrow.value&&!focused.value
+  if(narrow.value)sidebarOpen.value=false
   if(width.value<680&&mode.value==='split')changeMode('edit')
   const vv=window.visualViewport
   if(vv && vv.scale<=1.01){
@@ -598,9 +727,12 @@ function leave(cb){
 function back(){
   if (more.value) {more.value=false;return true}
   if (findOpen.value) {closeFind();return true}
-  if (narrow.value && sidebarOpen.value) {toggleSidebar();return true}
+  if (sidebarOpen.value) {toggleSidebar();return true}
   if (focused.value) {toggleFocus();return true}
-  return false
+  if(directory.value)return contents.value?.back()||false
+  if(kind.value==='image'&&previous.value.length){historyMove();return true}
+  showDirectory()
+  return true
 }
 defineExpose({leave,back})
 onBeforeUnmount(()=>{
@@ -620,43 +752,51 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
- <div class="workspace" :class="{'side-open':sidebarOpen,'zen':focused}" :style="{'--font':fontSize+'px'}">
-  <div class="shade" v-if="narrow && sidebarOpen" @click="toggleSidebar"></div>
+ <div class="workspace" :class="{'git-active':syncOpen,'side-open':sidebarOpen,'zen':focused}" :style="{'--font':fontSize+'px','--split':ratio+'%','--leading':leading}">
+  <BookDirectory v-if="directory&&book" ref="contents" :book="book" :files="files" :last="last" :badges="badges"
+    :loading="refreshing" :busy="busy||saving" :error="setupError" @error="alertUser($event,'error')" @home="emit('home')"
+    @git="openGit" @new="newDoc(false)" @import="importFile" @resume="resume" @refresh="reloadDirectory(true)"
+    @cover="emit('cover',$event)" @open="openEntry"/>
+  <template v-else>
+  <div class="shade"  v-if="narrow && sidebarOpen" @click="toggleSidebar"></div>
   <Sidebar @sync="openGit" :project="project" :dark="dark" @theme="emit('theme')" @home="emit('home')" @switcher="emit('switcher')" ref="side" v-show="sidebarOpen" :visible="sidebarOpen" :current="path" :pins="pins" :files="files" :branch="branch"
     :outline="headings" :active="active" :isPdf="kind==='pdf'" :online="connected" :refreshBusy="refreshing" :dirty="dirty"
     @toggle="toggleSidebar" @open="go" @refresh="refresh(true)" @create="newDoc(false)" @help="show('help')" @jump="jump"/>
-  <main class="workspace-main" :inert="narrow && sidebarOpen ? '' : undefined">
+  <main class="workspace-main writing-room" :class="{'has-photo':!!lead,'two-leaves':spread}" :data-mode="mode" :data-kind="kind" :inert="narrow && sidebarOpen ? '' : undefined">
     <header class="toolbar">
-      <button class="icon repo-home" v-if="!sidebarOpen" title="返回我的仓库" aria-label="返回我的仓库" @click="emit('home')"><img src="/logo.svg" width="28" alt=""></button>
-      <button class="icon open-sidebar" v-if="!sidebarOpen" title="打开文件和大纲" aria-label="打开文件和大纲" @click="toggleSidebar"><PanelLeft/></button>
-      <div class="nav" :class="{empty:!previous.length&&!next.length}">
+      <button class="icon repo-home" title="返回目录" aria-label="返回目录" @click="showDirectory"><ArrowLeft/></button>
+      <div class="current-doc">
+        <button class="title-button" :title="path+' · 文件与大纲'" @click="toggleSidebar" aria-label="打开文件和大纲" :aria-expanded="sidebarOpen">
+          <span class="jb-slab" v-if="book"><BookCover :book="book" mini/></span>
+          <span class="doc-label"><small class="one-line">{{project.name}}</small><b class="one-line">{{fileTitle||'目录'}}</b></span>
+          <i v-if="dirty" class="dot-mark"></i><ChevronDown :size="14"/>
+        </button>
+      </div>
+      <div class="nav" v-if="previous.length||next.length">
         <button class="icon" title="返回" aria-label="返回" :disabled="!previous.length" @click="historyMove(true)"><ChevronLeft/></button>
         <button class="icon next" title="前进" aria-label="前进" :disabled="!next.length" @click="historyMove(false)"><ChevronRight/></button>
       </div>
-      <div v-if="doc" class="current-doc">
-        <button class="title-button" :title="path+' · 定位文件'" @click="sideTab('locate')" aria-label="定位当前文件">
-          <FileIcon :file="doc" :size="19"/><span class="one-line">{{fileTitle}}</span><i v-if="dirty" class="dot-mark"></i>
-        </button>
-      </div>
-      <div class="current-doc" v-else>{{project.name}}</div>
-      <div v-if="markdown" class="modes" aria-label="文稿视图">
-        <button v-for="[id,label,icon] in modes" :key="id" @click="changeMode(id)" :aria-label="label" :title="label" :aria-pressed="mode===id"
-          :class="[{current:mode===id},'mode-'+id]"><component :is="icon"/><span>{{label}}</span></button>
-      </div>
-      <button class="secondary git-launch" :class="{hasUpdate:gitHint}" @click="openGit" :disabled="busy||saving" aria-label="Git 同步" title="Git 同步 · 拉取、提交与推送">
-        <ArrowDownUp/><span>Git 同步</span>
+      <Segmented v-if="markdown" class="doc-modes" :model-value="mode" :options="modes" label="文稿视图" @update:model-value="changeMode"/>
+      <button class="jb-sub git-button" @click="openGit" :disabled="busy||saving" aria-label="Git 同步" title="Git 同步 · 拉取、提交与推送">
+        <GitBranch/><span>Git</span><span v-if="changeCount" class="jb-num has">{{changeCount>=1500?'1500+':changeCount}}</span>
+        <i v-else-if="gitHint" class="dot-mark"></i>
       </button>
-      <button v-if="canWrite" class="primary save" :class="{clean:!dirty}" :disabled="saving || busy" @click="dirty?save():alertUser('当前文件已保存')"
+      <button v-if="canWrite&&(dirty||mode!=='read')" class="save-doc" :class="dirty?'jb-action':'jb-sub'" :disabled="saving || busy" @click="dirty?save():alertUser('当前文件已保存')"
         title="保存到本机 (⌘/Ctrl S)" aria-label="保存">
         <LoaderCircle v-if="saving" class="spin"/><Save v-else/><span>保存</span>
       </button>
-      <a v-else-if="doc" class="secondary save" :href="endpoint('download',path)" title="导出原文件" aria-label="导出原文件" download>
+      <a v-else-if="!canWrite&&doc" class="jb-sub save-doc export-doc" :href="endpoint('download',path)" title="导出原文件" aria-label="导出原文件" download>
         <Download/><span>导出</span>
       </a>
       <div class="more" ref="moreButton">
         <button class="icon" title="更多操作" aria-label="更多操作" :aria-expanded="more" :class="{current:more}" @click="more=!more"><Ellipsis/></button>
         <div v-if="more" class="menu" role="menu">
           <div class="menu-info" v-if="doc"><strong>{{base(path)}}</strong><small>{{size(doc.size)}} · {{date(doc.modified)}}</small></div>
+          <button @click="showDirectory"><BookOpen/>返回目录</button>
+          <button @click="more=false;emit('home')"><ArrowLeft/>返回我的仓库</button>
+          <button @click="sideTab('locate')"><PanelLeft/>定位当前文件</button>
+          <button v-if="previous.length" @click="historyMove(true)"><ChevronLeft/>上一个位置</button>
+          <button v-if="next.length" @click="historyMove(false)"><ChevronRight/>下一个位置</button>
           <button @click="openGit"><ArrowDownUp/>Git 同步与提交</button>
           <button v-if="doc" @click="pin"><PinOff v-if="pinned.includes(path)"/><Pin v-else/>{{pinned.includes(path)?'从快捷访问移除':'加入快捷访问'}}</button>
           <button v-if="canWrite||word" @click="openFind"><Search/>在文中查找<kbd>⌘ F</kbd></button>
@@ -692,12 +832,13 @@ onBeforeUnmount(()=>{
       <button class="icon" @click="closeFind" aria-label="关闭查找"><X/></button>
     </div>
     <template v-if="doc">
-      <template v-if="hasText||word">
-        <div class="edit-bar" :class="{coding:!markdown}" v-if="mode!=='read'&&canWrite">
+      <section v-if="hasText||word" class="writing-sheet" :class="{'is-split':mode==='split'}">
+        <div class="format-row" v-if="mode!=='read'&&canWrite">
+        <div class="edit-bar" :class="{coding:!markdown}">
           <div class="edit-tools">
-            <template v-for="[key,title,icon] of actions" :key="key">
-              <span v-if="(key==='heading'||key==='link')&&markdown" class="sep"></span>
-              <button v-if="markdown || ['undo','redo'].includes(key)" class="icon" :title="title" :aria-label="title" @mousedown.prevent @click="format(key)"><component :is="icon"/></button>
+            <template v-for="[key,title,icon] of (markdown?actions.slice(2):actions.slice(0,2))" :key="key">
+              <span v-if="key==='link'&&markdown" class="sep"></span>
+              <button class="icon" :title="title" :aria-label="title" @mousedown.prevent @click="format(key)"><component :is="icon"/></button>
             </template>
             <template v-if="!markdown">
               <span class="sep"></span>
@@ -707,18 +848,48 @@ onBeforeUnmount(()=>{
               <button v-for="s in symbols" :key="s" class="icon symbol" :title="'插入 '+s" :aria-label="'插入 '+s" @mousedown.prevent @click="format('symbol:'+s)">{{s}}</button>
             </template>
           </div>
-          <span class="editor-label">{{markdown?'Markdown':typeName(path)}}</span>
+          <button v-if="markdown" class="type-control" aria-label="排版设置" @click="show('typography')">Aa</button>
+          <span v-else class="editor-label">{{typeName(path)}}</span>
         </div>
-        <div :class="['panes',mode]" :key="path+'|'+docReload" :inert="busy ? '' : undefined">
+        <div class="preview-title" v-if="mode==='split'">
+          <i></i>实时预览<span class="jgrow"></span><span class="jmono">{{chapterCode}}</span>
+          <button class="jb-icon" aria-label="展开预览" @click="changeMode('read')"><Maximize/></button>
+        </div>
+        </div>
+        <div ref="panes" :class="['panes',mode,{spread}]" @touchstart.passive="startSwipe" @touchcancel="swipe=null" @touchend.passive="endSwipe" :key="path+'|'+docReload" :inert="busy ? '' : undefined">
           <Editor v-if="canWrite && (mode!=='read'||wasEditing)" v-show="mode!=='read'" ref="editor" :initial="text" :path="path" :markdown="markdown"
             @edit="edit" @save="save" @find="openFind" @move="move('editor',$event)"/>
           <div v-else-if="!canWrite&&!word" class="reading-view"><pre class="plain-text">{{text}}</pre></div>
+          <SplitHandle v-if="mode==='split'" :ratio="ratio" @change="resizeSplit" @finish="store('split',ratio)"/>
+          <div v-if="lead&&spread" class="photo-page">
+            <button class="large-plate" aria-label="查看插图" @click="go(lead.path)">
+              <img :src="endpoint('image',lead.path)" :alt="lead.alt||base(lead.path)" @error="failedPhoto=lead.path">
+            </button>
+            <button class="caption-line" @click="go(lead.path)"><small>FIG. 01</small><span class="one-line">{{lead.alt||base(lead.path)}}</span><Maximize :size="16"/></button>
+          </div>
           <Reader v-if="markdown||word" :word="word?doc:undefined" v-show="mode!=='edit'" ref="reader" :html="rendered.html" :term="mode==='edit'?'':timedTerm"
-            @open="followLink" @move="move('reader',$event)" @count="results" @toast="alertUser"/>
+            @open="followLink" @move="move('reader',$event)" @count="results" @toast="alertUser">
+            <template v-if="markdown&&mode==='read'">
+              <button v-if="lead&&!spread" class="mobile-plate" aria-label="查看插图" @click="go(lead.path)">
+                <img :src="endpoint('image',lead.path)" :alt="lead.alt||base(lead.path)" @error="failedPhoto=lead.path"><Maximize :size="16"/>
+              </button>
+              <div class="chapter-top"><span>CH. {{two(chapter+1)}}</span><i></i><span class="one-line">{{project.name}}</span></div>
+            </template>
+          </Reader>
         </div>
-        <footer class="status">
+        <footer class="status" :class="{'book-status':markdown&&mode==='read'}">
+          <template v-if="markdown&&mode==='read'">
+            <button class="type-control" aria-label="排版设置" @click="show('typography')">Aa</button>
+            <button class="icon" @click="sideTab('showOutline')" aria-label="打开大纲"><ListTree/></button>
+            <button class="icon" @click="openFind" aria-label="查找"><Search/></button>
+            <span class="jgrow"></span>
+            <button class="icon chapter-step" aria-label="上一篇" :disabled="chapter<=0||busy" @click="turn(-1)"><ChevronLeft/></button>
+            <span class="jmono">{{chapterCode}}</span>
+            <button class="icon chapter-step" aria-label="下一篇" :disabled="chapter>=chapters.length-1||busy" @click="turn(1)"><ChevronRight/></button>
+          </template>
+          <template v-else>
           <div v-if="word" class="word-mode"><Eye :size="16"/>{{doc.format==='doc'?'DOC · 正文预览':'DOCX · 只读'}}</div>
-          <div v-else class="save-state" :class="{pending:dirty||!connected}">
+          <div v-else class="save-state" role="status" :class="{pending:dirty||!connected}">
             <CloudOff v-if="!connected"/><CloudUpload v-else-if="dirty"/><CloudCheck v-else/>
             <span>{{!connected?'读取失败':saving?'正在保存…':dirty?'未保存':canWrite?'已保存到本机':'只读'}}</span>
           </div>
@@ -728,6 +899,10 @@ onBeforeUnmount(()=>{
           <span v-else class="stats" title="按原稿中的汉字及英文单词估算，含标记和参考文献">约 {{wordCount}} 字</span>
           <button class="footer-link paired" v-if="paired" @click="go(paired.path)" :title="paired.path"><FileIcon :file="paired" :size="16"/>查看 PDF</button>
           <div class="grow"></div>
+          <template v-if="markdown && canWrite">
+            <button class="icon" v-for="[key,title,icon] of actions.slice(0,2)" :key="key" :title="title" :aria-label="title" @mousedown.prevent @click="format(key)"><component :is="icon"/></button>
+            <span class="sep"></span>
+          </template>
           <button class="icon" v-if="markdown||(word&&headings.length)" @click="sideTab('showOutline')" aria-label="打开大纲" title="打开大纲"><ListTree/></button>
           <button class="icon" v-if="canWrite||word" @click="openFind" aria-label="查找" title="查找 (⌘/Ctrl F)"><Search/></button>
           <span class="sep"></span>
@@ -738,8 +913,9 @@ onBeforeUnmount(()=>{
           </div>
           <span class="sep"></span>
           <button class="icon" @click="toggleFocus" :aria-label="focused?'退出专注':'专注模式'" :title="focused?'退出专注':'专注模式'"><component :is="focused?Minimize:Maximize"/></button>
+        </template>
         </footer>
-      </template>
+      </section>
       <Pdf v-else-if="kind==='pdf'" :key="path+'|'+docReload" ref="pdf" :path="path" :modified="doc.modified" :start="pdfPage"
         @toc="pdfOutline=$event" @update="pdfPage=$event" @outline="sideTab('showOutline')" @toast="alertUser"/>
       <template v-else-if="kind==='image' && !imgError">
@@ -747,6 +923,7 @@ onBeforeUnmount(()=>{
           <img :alt="fileTitle" :src="endpoint('image',path,{v:doc.modified})" :style="{width:imgZoom*100+'%'}" @error="imgError=true">
         </div>
         <footer class="pdf-controls">
+          <button v-if="previous.length" class="back-to-page" @click="historyMove()"><ArrowLeft :size="16"/>返回原文</button>
           <button class="icon" @click="imgZoom=Math.max(.5,imgZoom-.25)" :disabled="imgZoom<=.5" aria-label="缩小"><ZoomOut/></button>
           <button class="zoom-value" @click="imgZoom=1">{{Math.round(imgZoom*100)}}%</button>
           <button class="icon" @click="imgZoom=Math.min(3,imgZoom+.25)" :disabled="imgZoom>=3" aria-label="放大"><ZoomIn/></button>
@@ -764,13 +941,30 @@ onBeforeUnmount(()=>{
     <div v-else-if="setupError" class="center-state"><CloudOff :size="36"/>{{setupError}}<button class="secondary" @click="init"><RotateCw/>重新连接</button></div>
     <div v-else class="center-state"><LoaderCircle class="spin"/>正在打开工作区…</div>
   </main>
+  </template>
   <Transition name="fade"><div v-if="toast&&!modal" class="toast" role="status">
     <CircleAlert v-if="toastKind==='error'"/><Check v-else/>{{toast}}
   </div></Transition>
-  <GitSync v-if="syncOpen" ref="syncPanel" :project="project" :current="path" :refresh-files="syncFiles" @close="syncOpen=false" @state="gitState"/>
+  <GitSync v-if="syncOpen" ref="syncPanel" :project="project" :book="book" :files="files" :current="path" @open="go($event)" :refresh-files="syncFiles" @close="syncOpen=false;loadBadges()" @state="gitState"/>
   <dialog class="dialog" ref="dialog" @cancel.prevent="hide" @click.self="hide">
     <div class="dialog-inner">
       <button class="icon close-dialog" @click="hide" aria-label="关闭" :disabled="saving"><X/></button>
+      <template v-if="modal==='typography'">
+        <h2>排版设置</h2>
+        <div class="type-row">字号<span class="jgrow"></span>
+          <button class="icon" @click="adjust(-1)" :disabled="fontSize<=15" aria-label="减小字号"><Minus/></button>
+          <button class="size-label" @click="adjust(0)" title="重置字号">{{fontSize}} px</button>
+          <button class="icon" @click="adjust(1)" :disabled="fontSize>=24" aria-label="增大字号"><Plus/></button>
+        </div>
+        <div class="type-row">行距<span class="jgrow"></span>
+          <Segmented :model-value="String(leading)" label="选择行距" :options="[['1.65','紧凑'],['1.9','标准'],['2.15','宽松']]" @update:model-value="setLeading(Number($event))"/>
+        </div>
+        <div class="type-row">插图<span class="jgrow"></span>
+          <Segmented :model-value="photoLayout" label="选择插图位置" :options="[['book','书页首图'],['inline','随正文']]" @update:model-value="setPhotoLayout"/>
+        </div>
+        <p class="sample-type" :style="{fontSize:fontSize+'px',lineHeight:leading}">海风翻过书页，阳光慢慢移向窗台。<br>在这里，写下今天的第一行。</p>
+        <div class="dialog-actions"><button class="primary" @click="hide">完成</button></div>
+      </template>
       <template v-if="modal==='missing'">
         <h2>当前工作区缺少链接文件</h2>
         <p>找不到「{{missing}}」。可以搜索项目中的其他版本，或返回原文继续阅读。</p>
@@ -843,7 +1037,8 @@ onBeforeUnmount(()=>{
         <h2>工作台说明</h2>
         <div class="help-body">
           <h3>查看与写作</h3>
-          <p>轻点文件名定位文件。用大纲跳到章节，点正文中的插图可放大，点文献页码可打开原文。横屏使用分栏，左边写 Markdown，右边看排版。</p>
+          <p>点上方文件名展开文件和大纲。在阅读视图左右滑动或点下方箭头，按目录顺序切换 Markdown 文稿。点 Aa 调整字号、行距和插图位置。点图可看全图，按返回键回到原文。</p>
+          <p>点「写作」编辑文稿。宽屏还可以选「分栏」，左边写 Markdown，右边看排版。拖动中间的分隔条调整两栏宽度，双击恢复等宽。</p>
           <h3>阅读 Word</h3>
           <p>点 .docx 或 .doc 即可在本机阅读和查找正文。旧版 .doc 仅展示正文，.docx 支持常用标题、表格和内嵌图片。需要查看原始分页、复杂公式或批注时，请导出原文件并用 Word 或 WPS 打开。</p>
           <h3>编辑代码</h3>
@@ -851,7 +1046,8 @@ onBeforeUnmount(()=>{
           <h3>保存与备份</h3>
           <p>「保存」直接写入本机的「{{project.name}}」仓库。每次保存前会备份原文，点「更多操作 → 保存历史」可找回。草稿和历史仅保存在本机，卸载应用前请备份。</p>
           <h3>Git 同步</h3>
-          <p>开始工作前，打开「Git 同步」检查并拉取远端提交。编辑后先保存，点文件名查看改动，勾选需要提交的文件，填写说明并提交。确认推送会把当前分支全部待推送的提交发送到 GitHub。</p>
+          <p>开始工作前，打开「Git 同步」检查并拉取远端提交。编辑后先保存，点文件名查看改动。勾选文件会纳入整个文件。可分段时，用上下箭头逐处选择「纳入提交」或「本次跳过」，再填写说明并提交。跳过的内容留在本机。</p>
+          <p>「提交历史」可回看本机最近 100 次提交。确认推送会把当前分支全部待推送的提交发送到 GitHub。</p>
           <p>拉取前需要有干净的工作区。两端都更新时，工作台会先询问是否合并，出现冲突会停止。保存和同步都不会重新生成 PDF。</p>
           <h3>快捷键</h3>
           <p>⌘ / Ctrl + S 保存　·　⌘ / Ctrl + K 搜索文件<br>⌘ / Ctrl + F 查找文字　·　Esc 关闭面板</p>

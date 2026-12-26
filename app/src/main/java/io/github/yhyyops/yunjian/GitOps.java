@@ -144,6 +144,26 @@ final class GitOps {
         return n;
     }
 
+    /** Small badges only. Do not fetch, rewrite the index, or load blob contents on the shelf. */
+    JSONObject badges() throws Exception {
+        JSONObject paths = new JSONObject();
+        if (!Files.isRegularFile(files.tree.resolve(".git/HEAD"))) return paths;
+        try (Git git = Git.open(files.tree.toFile())) {
+            Status st = git.status().call();
+            Set<String> changed = new TreeSet<>(st.getUncommittedChanges());
+            changed.addAll(st.getUntracked());
+            for (String path : changed) {
+                if (paths.length() >= 1500) break;
+                if (!LocalFiles.permitted(path)) continue;
+                String kind = st.getConflicting().contains(path) ? "U" :
+                    st.getMissing().contains(path) || st.getRemoved().contains(path) ? "D" :
+                    st.getUntracked().contains(path) || st.getAdded().contains(path) ? "A" : "M";
+                paths.put(path, kind);
+            }
+        }
+        return paths;
+    }
+
     /** Read local refs only. Never fetch, initialize or push during removal. */
     JSONObject removalStatus() throws Exception {
         try (Git git = Git.open(files.tree.toFile())) {
@@ -233,6 +253,8 @@ final class GitOps {
         String note = req.getString("message").trim();
         require(!note.isEmpty() && note.length() <= 1800 && note.indexOf('\0') < 0, 400, "请填写有效的提交说明");
         identity(git.getRepository());
+        if (GitPartial.requested(req.getJSONArray("files")))
+            return GitPartial.commit(git.getRepository(), files, ref, req, note);
         AddCommand add = git.add();
         CommitCommand commit = git.commit().setMessage(note).setNoVerify(true).setSign(false).setAllowEmpty(false);
         boolean hasFiles = false;
@@ -247,41 +269,43 @@ final class GitOps {
 
     private JSONObject diff(Git git, JSONObject req, ObjectId head) throws Exception {
         String path = selection(git, req).get(0);
-        Path file = files.resolve(path);
-        byte[] before = new byte[0], after = new byte[0];
-        int limit = LocalFiles.TEXT_LIMIT;
-        String limitNote = "大文件或二进制文件无法逐行预览。提交将包含整个文件。";
-        if (head != null) {
-            Repository r = git.getRepository();
-            try (TreeWalk tw = TreeWalk.forPath(r, path, r.resolve("HEAD^{tree}"))) {
-                if (tw != null) {
-                    ObjectLoader obj = r.open(tw.getObjectId(0));
-                    if (obj.getSize() > limit) return json("notice", limitNote);
-                    before = obj.getBytes(limit);
+        Repository repo = git.getRepository();
+        return GitPatch.describe(GitPatch.working(repo, head, files.resolve(path), path, repo.readDirCache()));
+    }
+
+    private static final int HISTORY_LIMIT = 100;
+
+    /** Only commits reachable from the current branch and paths visible in
+     *  their first-parent comparison can be requested by the WebView. */
+    private JSONObject history(Repository repo, JSONObject req, ObjectId head) throws Exception {
+        String hash = req.optString("hash");
+        JSONArray entries = new JSONArray();
+        if (head == null) return json("entries", entries, "more", false);
+        try (RevWalk walk = new RevWalk(repo)) {
+            walk.markStart(walk.parseCommit(head));
+            for (RevCommit c : walk) {
+                if (entries.length() == HISTORY_LIMIT) {
+                    if (hash.isEmpty()) return json("entries", entries, "more", true);
+                    break;
                 }
+                String title = c.getShortMessage();
+                entries.put(json("hash", c.name(), "timestamp", c.getCommitTime(),
+                        "subject", title.substring(0, Math.min(title.length(), 240))));
+                if (!c.name().equals(hash)) continue;
+                ObjectId parent = c.getParentCount() == 0 ? null : c.getParent(0).getId();
+                JSONObject summary = review(repo, parent, c.getId());
+                if (!req.has("path")) return summary.put("merge", c.getParentCount() > 1);
+                String path = req.getString("path");
+                JSONArray visible = summary.getJSONArray("files");
+                for (int i = 0; i < visible.length(); i++) if (path.equals(visible.getJSONObject(i).getString("path"))) {
+                    return GitPatch.describe(GitPatch.compare(GitPatch.blob(repo, parent, path),
+                            GitPatch.blob(repo, c.getId(), path), false));
+                }
+                throw new Problem(404, "该提交中没有可预览的文件");
             }
         }
-        if (Files.isRegularFile(file)) {
-            if (Files.size(file) > limit) return json("notice", limitNote);
-            after = Files.readAllBytes(file);
-        }
-        if (RawText.isBinary(before) || RawText.isBinary(after)) return json("notice", limitNote);
-        RawText a = new RawText(before), b = new RawText(after);
-        EditList edits = new HistogramDiff().diff(RawTextComparator.DEFAULT, a, b);
-        int plus = 0, minus = 0;
-        for (Edit edit : edits) { plus += edit.getLengthB(); minus += edit.getLengthA(); }
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (DiffFormatter fmt = new DiffFormatter(buffer)) { fmt.format(edits, a, b); }
-        JSONArray lines = new JSONArray();
-        boolean clipped = false;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(buffer.toByteArray()), UTF8))) {
-            for (String line; (line = reader.readLine()) != null;) {
-                if (lines.length() == 520) { clipped = true; break; }
-                if (line.length() > 1800) { line = line.substring(0, 1800) + "…"; clipped = true; }
-                lines.put(line);
-            }
-        }
-        return json("lines", lines, "plus", plus, "minus", minus, "truncated", clipped);
+        require(hash.isEmpty(), 404, "本地历史中未找到此提交");
+        return json("entries", entries, "more", false);
     }
 
     private static AbstractTreeIterator iterator(Repository r, ObjectId commit, ObjectReader reader) throws Exception {
@@ -339,6 +363,7 @@ final class GitOps {
                     409, "本地分支已变化，请刷新后重试");
             if (action.equals("commit")) return commit(git, req);
             if (action.equals("diff")) return diff(git, req, head);
+            if (action.equals("history")) return history(repo, req, head);
             require(action.matches("review|push|pull") && !remote.isEmpty(), 400, "无效 Git 操作");
             ObjectId other = fetch(git);
             require(hexId(other).equals(req.getString("remoteHead")), 409, "远端在核对期间有更新，请刷新后重试");

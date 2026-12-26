@@ -20,3 +20,8 @@ signing.*
 *.log
 __pycache__/
 .DS_Store
+
+# No signing material or unsigned builds in release downloads
+*.pfx
+*store-password*
+*-unsigned.apk

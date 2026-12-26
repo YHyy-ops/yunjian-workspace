@@ -327,7 +327,7 @@ public final class UpdateActivity extends Activity {
     private void layout() {
         boolean dark = getIntent().getBooleanExtra("dark", false);
         int ink = dark ? 0xffedf1ff : 0xff1b263e, muted = dark ? 0xffbdc7dd : 0xff586786;
-        int accent = dark ? 0xffaab5ff : 0xff4858d9;
+        int accent = dark ? 0xffaab5ff : 0xff235ae6;
         ScrollView scroll = new ScrollView(this);
         scroll.setBackground(panel(dark ? 0xff1c2335 : Color.WHITE, 20));
         LinearLayout column = new LinearLayout(this);
@@ -361,8 +361,8 @@ public final class UpdateActivity extends Activity {
         column.addView(detail);
         LinearLayout buttons = new LinearLayout(this);
         buttons.setGravity(Gravity.END);
-        secondary = action(accent, dark ? 0xff2b355b : 0xffedf0ff);
-        primary = action(Color.WHITE, 0xff4d5de2);
+        secondary = action(accent, dark ? 0xff2b355b : 0xffedf4ff);
+        primary = action(Color.WHITE, 0xff235ae6);
         buttons.addView(secondary);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.leftMargin = dp(10);

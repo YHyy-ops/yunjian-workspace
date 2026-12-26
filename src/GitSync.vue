@@ -1,23 +1,36 @@
 <script setup>
-import {ref,shallowRef,computed,inject,nextTick,onMounted,onBeforeUnmount,watch} from 'vue'
-import {GitBranch, GitCommitHorizontal, Github, GitMerge, ArrowDown, ArrowUp, ArrowRight, ChevronLeft, ChevronRight, RefreshCw, X, Check, CircleCheck, CircleAlert, CloudCheck, LoaderCircle, LockKeyhole, ExternalLink, History, Files, FileDiff, UserRound, Plus, Minus, SquarePen, Globe2} from 'lucide-vue-next'
-import {base,message} from './api'
+import {ref, shallowRef, computed, inject, nextTick, onMounted, onBeforeUnmount, watch} from 'vue'
+import {ArrowLeft, GitBranch, GitCommitHorizontal, Github, GitMerge, ArrowDown, ArrowUp, ArrowRight, ChevronRight, RefreshCw, X, CircleCheck, CircleAlert, LoaderCircle, LockKeyhole, ExternalLink, History, UserRound, Globe2} from 'lucide-vue-next'
+import {message} from './api'
+import BookCover from './BookCover.vue'
+import Segmented from './Segmented.vue'
+import CommitHistory from './CommitHistory.vue'
+import GitCompare from './GitCompare.vue'
 import './sync.css'
+import './review.css'
 
-const props=defineProps({project:Object,current:String,refreshFiles:Function})
-const emit=defineEmits(['close','state'])
+const props=defineProps({project:Object,book:Object,current:String,refreshFiles:Function,files:Array})
+const emit=defineEmits(['close','state','open'])
 const {api}=inject('workspace')
 const shell=ref(),scroller=ref(),state=shallowRef(null),phase=ref(''),view=ref('home'),selected=ref([])
 const note=ref(''),error=ref(''),success=ref(''),compare=shallowRef(null),file=ref(null)
 const summary=shallowRef(null)
+const tab=ref('changes'),previewError=ref(''),loadingDiff=ref(false)
+const parts=ref(new Map()), diffPath=ref('')
+const tabs=[['changes','本地更改'],['history','提交历史']]
+const editable=computed(()=>!!file.value&&props.files.some(f=>f.path===file.value.path))
+const partialNote=computed(()=>parts.value.size?'只提交已纳入的片段，跳过的改动保留在本机':'仅在本机提交，不会自动推送')
+const mark={added:'A',modified:'M',deleted:'D',conflict:'U'}
+let diffId=0
 const draftKey='git:message:'+props.project.id
 const active=computed(()=>!!phase.value)
 const changing=computed(()=>['push','pull','commit'].includes(phase.value))
 const diverged=computed(()=>!!(state.value?.ahead && state.value?.behind))
 const choices=computed(()=>state.value?.changes.filter(c=>!c.disabled)||[])
 const changeCount=computed(()=>(state.value?.changes.length||0)+(state.value?.hidden||0))
-const all=computed(()=>!!choices.value.length && choices.value.every(c=>selected.value.includes(c.path)))
-const canCommit=computed(()=>!active.value && !state.value?.block && state.value?.author && selected.value.length>0 && !!note.value.trim())
+const limited=computed(()=>choices.value.slice(0,500))
+const all=computed(()=>!!limited.value.length && !parts.value.size && limited.value.every(c=>selected.value.includes(c.path)))
+const canCommit=computed(()=>!active.value && !state.value?.block && state.value?.author && selected.value.length>0 && selected.value.length<=500 && !!note.value.trim())
 const remoteReady=computed(()=>!active.value && state.value?.checked && !state.value?.block)
 const canPush=computed(()=>remoteReady.value && !!state.value.ahead && !state.value.behind)
 const canPull=computed(()=>remoteReady.value && !!state.value.remoteHead && !changeCount.value)
@@ -37,18 +50,33 @@ const statusText=computed(()=>{
   return s.behind?'有更新可拉取':s.ahead?'有提交待推送':changeCount.value?'有未提交的改动':'已与 GitHub 同步'
 })
 const githubUrl=computed(()=>state.value?.remoteAvailable?'https://github.com/'+state.value.fullName:'')
-const selectedRows=computed(()=>choices.value.filter(r=>selected.value.includes(r.path)).map(({path,version})=>({path,version})))
+const selectedRows=computed(()=>choices.value.filter(r=>selected.value.includes(r.path)).map(({path,version})=>parts.value.has(path)?{path,version,hunks:parts.value.get(path)}:{path,version}))
 const recentDate=value=>new Date(value*1000).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
 let alive=true
 let initialized=false
 let previousScroll=0
 try{note.value=localStorage.getItem(draftKey)||''}catch{}
 watch(note,v=>{try{if(v)localStorage.setItem(draftKey,v);else localStorage.removeItem(draftKey)}catch{}})
+function choose(path,ids,total){
+  if(active.value)return
+  if(ids.length&&!selected.value.includes(path)&&selected.value.length>=500){
+    showError(Error('一次最多选择 500 个文件，请分次提交。'))
+    return
+  }
+  if(ids.length&&ids.length<total)parts.value.set(path,ids)
+  else parts.value.delete(path)
+  if(ids.length&&!selected.value.includes(path))selected.value=[...selected.value,path]
+  if(!ids.length)selected.value=selected.value.filter(p=>p!==path)
+}
 function toggle(path){
+  if(active.value)return
+  if(parts.value.has(path)){parts.value.delete(path);return}
   selected.value=selected.value.includes(path)?selected.value.filter(p=>p!==path):[...selected.value,path]
 }
 function toggleAll(){
-  selected.value=all.value?[]:choices.value.slice(0,500).map(c=>c.path)
+  const wasAll=all.value
+  parts.value.clear()
+  selected.value=wasAll?[]:limited.value.map(c=>c.path)
 }
 function changeView(name){
   if(view.value==='home')previousScroll=scroller.value?.scrollTop||0
@@ -57,7 +85,10 @@ function changeView(name){
 }
 function back(){
   if(changing.value)return
-  if(view.value==='home')return close()
+  if(view.value==='home'){
+    if(tab.value==='history'){tab.value='changes';return}
+    return close()
+  }
   if(active.value)return
   changeView('home')
 }
@@ -78,9 +109,17 @@ async function request(action,params={}){
 function setState(next){
   const prev=new Map(selectedRows.value.map(r=>[r.path,r.version]))
   const first=!initialized
+  const oldHead=state.value?.head
   initialized=true
   state.value=next
   selected.value=next.changes.filter(r=>!r.disabled && (first?r.path===props.current:prev.get(r.path)===r.version)).map(r=>r.path)
+  for(const path of parts.value.keys()){
+    if(oldHead!==next.head||!selected.value.includes(path)){
+      parts.value.delete(path)
+      selected.value=selected.value.filter(p=>p!==path)
+    }
+  }
+  file.value=next.changes.find(r=>r.path===(diffPath.value||props.current))||next.changes[0]||null
   emit('state',{changes:changeCount.value,ahead:next.ahead,behind:next.behind,branch:next.branch})
 }
 function showError(e){
@@ -105,17 +144,27 @@ async function refresh(){
   catch(e){showError(e)}
   finally{phase.value=''}
 }
-async function inspect(row){
-  if(active.value||row.disabled)return
-  error.value='';success.value='';phase.value='diff'
+function inspect(row) {
+  diffPath.value=row.path
+  file.value=row
+}
+function editFile(path) {
+  if(!active.value&&editable.value&&close())emit('open',path)
+}
+watch([file,active,tab,view],async([row,blocked,which,screen])=>{
+  const id=++diffId
+  compare.value=null
+  loadingDiff.value=false
+  previewError.value=''
+  if(!row||row.disabled||blocked||which!=='changes'||screen!=='home')return
+  loadingDiff.value=true
   try{
     const {path,version}=row
-    compare.value=await request('diff',{files:[{path,version}]})
-    file.value=row
-    changeView('diff')
-  }catch(e){showError(e)}
-  finally{phase.value=''}
-}
+    const diff=await request('diff',{files:[{path,version}]})
+    if(id===diffId)compare.value=diff
+  }catch(e){if(id===diffId)previewError.value=message(e)}
+  finally{if(id===diffId)loadingDiff.value=false}
+})
 async function review(op){
   if(active.value)return
   error.value='';success.value=''
@@ -151,7 +200,7 @@ async function apply(op){
   try{
     const result=await request(op,params)
     done=true
-    if(op==='commit'){note.value='';selected.value=[]}
+    if(op==='commit'){note.value='';selected.value=[];parts.value.clear()}
     success.value=result.message+(result.commit?' · '+result.commit.slice(0,7):'')
     if(result.updated)await props.refreshFiles()
   }catch(e){showError(e)}
@@ -175,110 +224,88 @@ onMounted(()=>{
   shell.value.showModal()
   refresh()
 })
-onBeforeUnmount(()=>{alive=false;window.removeEventListener('beforeunload',beforeClose)})
+onBeforeUnmount(()=>{alive=false;diffId++;window.removeEventListener('beforeunload',beforeClose)})
 </script>
 
 <template>
-  <dialog class="gs-dialog" ref="shell" aria-labelledby="git-heading" @cancel.prevent="back" @click.self="close">
-    <div class="gs-frame">
-      <header class="gs-header">
-        <button v-if="view!=='home'" class="icon gs-back" aria-label="返回同步面板" @click="back" :disabled="active"><ChevronLeft/></button>
-        <div v-else class="gs-emblem"><GitBranch/></div>
-        <div class="gs-label">
-          <h2 id="git-heading">{{heading}}</h2>
-          <a class="one-line" v-if="githubUrl" :href="githubUrl" target="_blank" rel="noopener noreferrer">{{project.fullName}} <ExternalLink :size="12"/></a>
-          <span class="one-line" v-else>{{project.fullName}}</span>
-        </div>
-        <button class="icon" v-if="view==='home'" @click="refresh" :disabled="active" aria-label="刷新 Git 状态" title="刷新 Git 状态"><RefreshCw :class="{spin:active}"/></button>
-        <button class="icon" @click="close" :disabled="changing" aria-label="关闭 Git 同步"><X/></button>
+  <dialog class="gs-dialog review-room" ref="shell" aria-labelledby="git-heading" @cancel.prevent="back">
+    <div class="review-frame">
+      <header class="chapter-bar git-heading">
+        <button v-if="view==='home'" class="jb-icon" @click="close" :disabled="changing" aria-label="关闭 Git 同步"><ArrowLeft/></button>
+        <button class="jb-icon" v-else @click="back" :disabled="active" aria-label="返回同步面板"><ArrowLeft/></button>
+        <GitBranch class="git-icon" :size="20"/>
+        <h2 id="git-heading">{{view==='home'?'Git':heading}}</h2>
+        <span class="shelf-divider">/</span>
+        <span class="jb-slab" v-if="book"><BookCover :book="book" mini/></span>
+        <strong class="one-line">{{project.name}}</strong><span class="jgrow"></span>
+        <button v-if="view==='home'" class="jb-icon refresh-git" @click="refresh" :disabled="active" aria-label="刷新 Git 状态"><RefreshCw :class="{spin:active}"/></button>
+        <Segmented v-if="view==='home'" label="Git 视图" class="git-tabs" v-model="tab" :options="tabs"/>
       </header>
-      <div class="gs-scroll" ref="scroller">
-        <div v-if="error" class="gs-alert gs-error" role="alert"><CircleAlert/><span>{{error}}</span><button @click="refresh" v-if="!active">刷新</button></div>
-        <div v-if="success" class="gs-alert gs-success" role="status"><CircleCheck/><span>{{success}}</span></div>
-        <div v-if="!state&&!error" class="gs-wait"><LoaderCircle class="spin"/>正在读取工作区…</div>
-        <template v-if="state">
-          <template v-if="view==='home'">
-            <div class="gs-branch-box">
-              <div class="gs-branch-line">
-                <span class="gs-branch" :title="state.branch"><GitBranch/><strong class="one-line">{{state.branch}}</strong></span>
-                <span class="gs-status" :class="{ok:state.checked&&!state.behind&&!state.ahead&&!changeCount&&state.remoteHead&&!state.block}" role="status">
-                  <template v-if="active"><LoaderCircle class="spin"/>{{working[phase]}}</template>
-                  <template v-else><span class="gs-point"></span>{{statusText}}</template>
-                </span>
+      <div v-if="error" class="gs-alert gs-error git-feedback" role="alert"><CircleAlert/><span>{{error}}</span><button @click="refresh" v-if="!active">刷新</button></div>
+      <div v-if="success" class="gs-alert gs-success git-feedback" role="status"><CircleCheck/><span>{{success}}</span><button @click="success=''" aria-label="关闭提示"><X :size="15"/></button></div>
+      <div v-if="!state&&!error" class="gs-wait"><LoaderCircle class="spin"/>正在读取工作区…</div>
+      <template v-if="state&&view==='home'">
+        <CommitHistory v-if="tab==='history'" :request="request" :state="state" @back="tab='changes'"/>
+        <template v-else>
+          <div v-if="state.remoteAvailable" class="remote-bar">
+            <a :href="githubUrl" target="_blank" rel="noopener noreferrer"><Github/><span class="one-line">{{project.fullName}}</span><ExternalLink/></a>
+            <span class="gs-status" :class="{ok:state.checked&&!changeCount&&!state.ahead&&!state.behind}" role="status">
+              <span class="gs-point"></span>{{active?working[phase]:statusText}}
+            </span>
+            <span class="jgrow"></span>
+            <button class="jb-sub" @click="review('pull')" :disabled="!canPull" aria-label="拉取更新"><ArrowDown/>拉取<span v-if="state.behind">{{state.behind}}</span></button>
+            <button :class="canPush?'jb-action':'jb-sub'" @click="review('push')" :disabled="!canPush" aria-label="推送到 GitHub"><ArrowUp/>推送<span v-if="state.ahead">{{state.ahead}}</span></button>
+          </div>
+          <div v-if="state.block" class="gs-alert gs-warn git-feedback"><CircleAlert/>{{state.block}}</div>
+          <div v-else-if="state.checked&&changeCount&&state.behind" class="gs-alert gs-warn git-feedback">请先提交工作区的改动，再拉取并合并。</div>
+          <div v-else-if="state.checked&&diverged" class="gs-alert gs-warn git-feedback">两端都有新提交，请先拉取并合并，再推送。</div>
+          <div class="git-columns git-work" :class="{'no-compose':!choices.length}">
+            <aside class="git-sidebar">
+              <header class="git-side-head">
+                <GitBranch/><b class="one-line" :title="state.branch">{{state.branch}}</b>
+                <span class="jgrow"></span>
+                <span>{{changeCount}} 个文件</span>
+                <button class="select-all" v-if="choices.length" :disabled="active" @click="toggleAll">{{all?'取消全选':choices.length>500?'前 500 项':'全选'}}</button>
+              </header>
+              <div v-if="changeCount" class="change-list">
+                <div v-for="r in state.changes" :key="r.path" class="change-row" :class="{chosen:r.path===file?.path}">
+                  <input type="checkbox" :aria-label="'选择 '+r.path" :checked="selected.includes(r.path)" :indeterminate="parts.has(r.path)"
+                    :disabled="active||!!r.disabled||(!selected.includes(r.path)&&selected.length>=500)" @change="toggle(r.path)">
+                  <button :aria-label="'查看改动 '+r.path" @click="inspect(r)" :title="r.path" :aria-pressed="r.path===file?.path">
+                    <span class="change-flag" :data-status="mark[r.kind]" :title="label[r.kind]">{{mark[r.kind]}}</span>
+                    <span class="one-line">{{r.path}}</span><small v-if="parts.has(r.path)">部分</small><ChevronRight/>
+                  </button>
+                </div>
+                <div v-if="state.hidden" class="git-note">另有 {{state.hidden}} 项受保护或超出上限的改动</div>
               </div>
-              <div v-if="state.remoteAvailable" class="gs-actions">
-                <button class="secondary" @click="review('pull')" :disabled="!canPull" aria-label="拉取更新">
-                  <ArrowDown/>拉取更新<span v-if="state.behind" class="gs-number">{{state.behind}}</span>
+              <div v-else class="git-empty"><CircleCheck/>工作区干净</div>
+            </aside>
+            <section class="git-paper">
+              <GitCompare v-if="file" :key="file.path" :file="file" :diff="compare" :selected="selected.includes(file.path)"
+                :picks="parts.get(file.path)" :editable="editable&&!active" :locked="active" :error="previewError"
+                :loading="loadingDiff||active" @choose="choose" @open="editFile"/>
+              <div v-else class="git-empty">
+                <History/><strong>{{state.recent.length?'最近提交':'暂无提交'}}</strong>
+                <button class="gs-entry last-commit" v-for="item in state.recent.slice(0,3)" :key="item.hash" @click="tab='history'">
+                  <GitCommitHorizontal/><div><strong>{{item.subject}}</strong><small>{{item.hash.slice(0,7)}} · {{recentDate(item.timestamp)}}</small></div>
                 </button>
-                <button :class="canPush?'primary':'secondary'" @click="review('push')" :disabled="!canPush" aria-label="推送到 GitHub">
-                  <ArrowUp/>推送到 GitHub<span v-if="state.ahead" class="gs-number">{{state.ahead}}</span>
-                </button>
+                <button v-if="state.recent.length" class="jb-sub" @click="tab='history'">查看提交历史</button>
               </div>
-            </div>
-            <div v-if="state.block" class="gs-alert gs-warn"><CircleAlert/>{{state.block}}</div>
-            <p class="gs-hint" v-else-if="state.checked && changeCount && state.behind">GitHub 有新的提交。请先提交工作区的改动，再拉取并合并。</p>
-            <p class="gs-hint" v-else-if="state.checked && diverged">两端都有新提交。请先拉取并合并，再推送。</p>
-            <p class="gs-hint" v-else-if="state.checked && !state.remoteHead && !state.head">在工作区保存文件并创建首次提交，就可以发布这个分支。</p>
-            <div v-if="state.checked && (state.behind||state.ahead)" class="gs-queues">
-              <button v-if="state.behind" class="gs-queue" @click="review('pull')" :disabled="!canPull">
-                <ArrowDown/><span>待拉取 {{state.behind}} 个提交</span><small class="one-line">{{state.incoming[0]?.subject}}</small><ChevronRight/>
-              </button>
-              <button v-if="state.ahead" class="gs-queue" @click="review('push')" :disabled="!canPush">
-                <ArrowUp/><span>待推送 {{state.ahead}} 个提交</span><small class="one-line">{{state.outgoing[0]?.subject}}</small><ChevronRight/>
-              </button>
-            </div>
-            <div class="gs-subhead"><Files/><h3>工作区改动</h3><span class="gs-count">{{changeCount}}</span>
-              <button class="gs-select-all" v-if="choices.length" :disabled="active" @click="toggleAll">{{all?'取消全选':choices.length>500?'选择前 500 项':'全选'}}</button>
-            </div>
-            <div v-if="!changeCount" class="gs-clean">
-              <span><CloudCheck/></span><div><strong>工作区干净</strong><p>没有需要提交的改动</p></div>
-            </div>
-            <div class="gs-changes" v-if="state.changes.length">
-              <div class="gs-change" v-for="row in state.changes" :key="row.path" :class="{picked:selected.includes(row.path)}">
-                <button class="gs-choice" role="checkbox" :aria-label="'选择 '+row.path" :aria-checked="selected.includes(row.path)" :disabled="!!row.disabled || changing" @click="toggle(row.path)">
-                  <span><Check v-if="selected.includes(row.path)" :size="14"/></span>
-                </button>
-                <button class="gs-diffrow" :title="row.path" :aria-label="'查看改动 '+row.path" @click="inspect(row)" :disabled="!!row.disabled||active">
-                  <div class="gs-file-text">
-                    <strong>{{base(row.path)}}</strong>
-                    <small v-if="row.path.includes('/')">{{row.path.slice(0,row.path.lastIndexOf('/'))}}</small>
-                    <small v-if="row.disabled">{{row.disabled}}</small>
-                  </div>
-                  <span class="gs-staged" v-if="row.staged&&!row.disabled">已暂存</span>
-                  <span class="gs-type" :class="row.kind">{{label[row.kind]}}</span><ChevronRight :size="16"/>
-                </button>
-              </div>
-            </div>
-            <p v-if="state.hidden" class="gs-hint">另有 {{state.hidden}} 项未列出，可能涉及隐藏文件、敏感路径或列表上限。这些文件不会被选中。</p>
-            <form v-if="choices.length && !state.block" class="gs-compose" @submit.prevent="apply('commit')">
-              <div class="gs-subhead"><SquarePen/><h3><label for="gs-message">提交说明</label></h3>
-                <span class="gs-selection">已选 {{selected.length}} / {{choices.length}}</span>
-              </div>
+            </section>
+            <form v-if="choices.length" class="local-compose" @submit.prevent="apply('commit')">
+              <label for="gs-message">提交说明<span>已选 {{selected.length}} / {{choices.length}}</span></label>
               <textarea id="gs-message" v-model="note" :disabled="changing" placeholder="简要说明这次改了什么" rows="2" maxlength="1800" @keydown.meta.enter.prevent="apply('commit')" @keydown.ctrl.enter.prevent="apply('commit')"></textarea>
-              <div class="gs-compose-foot">
-                <span v-if="state.author" class="gs-author"><UserRound :size="15"/><span><strong>{{state.author.name}}</strong><small>{{state.author.email}}</small></span></span>
-                <span v-else>请先配置 Git 署名</span>
-                <button type="submit" class="primary" :disabled="!canCommit" aria-label="提交所选文件">
-                  <LoaderCircle v-if="phase==='commit'" class="spin"/><GitCommitHorizontal v-else/>提交所选{{selected.length?' ('+selected.length+')':''}}
-                </button>
-              </div>
+              <button type="submit" class="jb-action" :disabled="!canCommit" aria-label="提交所选文件">
+                <LoaderCircle class="spin" v-if="phase==='commit'"/><GitCommitHorizontal v-else/>{{phase==='commit'?'正在提交…':'本地提交 '+selected.length+' 个文件'}}
+              </button>
+              <small>{{partialNote}}</small>
+              <details v-if="state.author"><summary><UserRound :size="13"/>{{state.author.name}}</summary>{{state.author.email}}</details>
             </form>
-            <div class="gs-subhead gs-history-head" v-if="state.recent.length"><History/><h3>最近提交</h3></div>
-            <div class="gs-history">
-              <div class="gs-entry" v-for="item of state.recent" :key="item.hash">
-                <GitCommitHorizontal/><div><strong>{{item.subject}}</strong><small><code>{{item.hash.slice(0,7)}}</code> · {{recentDate(item.timestamp)}}</small></div>
-              </div>
-            </div>
-          </template>
-          <template v-else-if="view==='diff'">
-            <div class="gs-path"><FileDiff/><span>{{file.path}}</span><strong v-if="compare.lines" class="gs-tally"><b>+{{compare.plus}}</b> −{{compare.minus}}</strong></div>
-            <div v-if="compare.notice" class="gs-alert"><CircleAlert/>{{compare.notice}}</div>
-            <div class="gs-code" v-else>
-              <div v-for="(line,i) of compare.lines" :key="i" :class="{'gs-in':line[0]==='+','gs-out':line[0]==='-','gs-at':line.startsWith('@@')}">{{line||' '}}</div>
-            </div>
-            <p v-if="compare.truncated" class="gs-hint">预览最多显示前 520 行，每行最多 1800 个字符。提交时将包含该文件的全部改动。</p>
-          </template>
-          <template v-else>
+          </div>
+        </template>
+      </template>
+      <div class="remote-confirm" v-else-if="state">
+        <div class="gs-scroll" ref="scroller">
             <div class="gs-target">
               <div class="gs-target-title"><Github/><strong>{{state.fullName}}</strong>
                 <span v-if="project.visibility" class="gs-visibility"><LockKeyhole :size="13" v-if="project.visibility==='private'"/><Globe2 :size="13" v-else/>{{project.visibility==='private'?'私有':'公开'}}</span>
@@ -308,20 +335,16 @@ onBeforeUnmount(()=>{alive=false;window.removeEventListener('beforeunload',befor
             </details>
             <p v-if="summary?.hidden" class="gs-hint">包含 {{summary.hidden}} 个未显示的隐藏或敏感路径，确认前请核对提交历史。</p>
             <p v-if="view==='push'" class="gs-hint">文件列表展示最终差异，推送会包含这些提交的完整历史。</p>
-          </template>
-        </template>
+
+        </div>
+        <footer class="gs-footer">
+          <button class="secondary" @click="back" :disabled="active">取消</button>
+          <button class="primary" @click="apply(view)" :disabled="active">
+            <LoaderCircle class="spin" v-if="active"/><ArrowUp v-else-if="view==='push'"/><GitMerge v-else-if="diverged"/><ArrowDown v-else/>
+            {{active?working[phase]:view==='push'?'确认推送':diverged?'确认合并':'确认拉取'}}
+          </button>
+        </footer>
       </div>
-      <footer class="gs-footer" v-if="view==='home'"><span>{{state?.remoteAvailable?'保存后才能提交，确认推送后才会更新 GitHub。':'本地仓库的提交保存在这台平板上，请定期导出重要文件。'}}</span></footer>
-      <footer class="gs-footer gs-confirm" v-else>
-        <button class="secondary" @click="back" :disabled="active">{{view==='diff'?'返回':'取消'}}</button>
-        <button v-if="view==='diff'" class="primary" @click="toggle(file.path);back()">
-          <Minus v-if="selected.includes(file.path)"/><Plus v-else/>{{selected.includes(file.path)?'取消选择':'选择此文件'}}
-        </button>
-        <button v-else class="primary" @click="apply(view)" :disabled="active">
-          <LoaderCircle class="spin" v-if="active"/><ArrowUp v-else-if="view==='push'"/><GitMerge v-else-if="diverged"/><ArrowDown v-else/>
-          {{active?working[phase]:view==='push'?'确认推送':diverged?'确认合并':'确认拉取'}}
-        </button>
-      </footer>
     </div>
   </dialog>
 </template>

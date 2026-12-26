@@ -75,7 +75,11 @@ final class LocalFiles {
             "modified", Files.getLastModifiedTime(file).toMillis());
     }
 
-    private void walk(Path folder, JSONArray list) throws Exception {
+    private interface Visitor {
+        void visit(String path, Path file) throws Exception;
+    }
+
+    private int walk(Path folder, int count, Visitor visitor) throws Exception {
         File[] entries = folder.toFile().listFiles();
         require(entries != null, 500, "无法读取项目目录");
         Arrays.sort(entries);
@@ -83,18 +87,52 @@ final class LocalFiles {
             Path p = entry.toPath();
             String name = tree.relativize(p).toString();
             if (!permitted(name) || Files.isSymbolicLink(p)) continue;
-            if (entry.isDirectory()) walk(p, list);
+            if (entry.isDirectory()) count = walk(p, count, visitor);
             else if (entry.isFile()) {
-                require(list.length() < 30000, 413, "仓库可见文件超过 3 万个，暂时无法载入");
-                list.put(meta(name, p));
+                require(++count <= 30000, 413, "仓库可见文件超过 3 万个，暂时无法载入");
+                if (visitor != null) visitor.visit(name, p);
             }
         }
+        return count;
     }
 
     JSONArray list() throws Exception {
         JSONArray items = new JSONArray();
-        walk(tree, items);
+        walk(tree, 0, (name, path) -> items.put(meta(name, path)));
         return items;
+    }
+
+    int count() throws Exception {
+        return walk(tree, 0, null);
+    }
+
+    JSONObject initialBadges() throws Exception {
+        JSONObject added = new JSONObject();
+        walk(tree, 0, (name, path) -> {
+            if (added.length() < 1500) added.put(name, "A");
+        });
+        return added;
+    }
+
+    /** A bounded, read-only sample for the first screen of Markdown entries. */
+    JSONObject excerpts(JSONArray paths) throws Exception {
+        require(paths.length() <= 24, 400, "每次最多预览 24 篇文档");
+        JSONObject result = new JSONObject();
+        byte[] prefix = new byte[4096];
+        for (int i = 0; i < paths.length(); i++) {
+            String name = paths.getString(i);
+            if (!permitted(name) || !"md".equals(kind(name))) continue;
+            try (InputStream stream = Files.newInputStream(existing(name))) {
+                int count = stream.read(prefix);
+                if (count > 0) {
+                    String sample = new String(prefix, 0, count, UTF8);
+                    if (sample.indexOf('\0') == -1) result.put(name, sample);
+                }
+            } catch (IOException | Problem ignored) {
+                // A race with a refresh should not hide the whole directory.
+            }
+        }
+        return result;
     }
 
     static String decoded(byte[] data) {

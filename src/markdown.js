@@ -93,7 +93,14 @@ md.core.ruler.push('manuscript',(s)=>{
     }
     if(t.type==='paragraph_open' && next?.type==='inline'){
       const kids=next.children, line=next.content
-      if (kids?.length===1 && kids[0].type==='image') t.attrSet('class','figure')
+      if (kids?.length===1 && kids[0].type==='image') {
+        t.attrSet('class','figure')
+        const target=routeTo(kids[0].attrGet('src'),s.env.path)
+        if(!s.env.lead && !t.level && target && s.env.pictures?.has(target.path)){
+          t.attrSet('class','figure lead-figure')
+          s.env.lead={path:target.path,alt:kids[0].content}
+        }
+      }
       else if(/^\*\*图\s*\d/.test(line)) t.attrSet('class','caption')
       else if(afterTitle && line.length<95 && /^\*\*[^*\n]+\*\*$/.test(line)) t.attrSet('class','subtitle')
       else if(kids?.filter(c=>c.type==='link_open').length>=3 && /^\[.+?\]\(#/.test(line)) t.attrSet('class','jump-links')
@@ -101,8 +108,8 @@ md.core.ruler.push('manuscript',(s)=>{
     if(t.type==='paragraph_open')afterTitle=false
   }
 })
-export function renderDoc(text,path,images=new Map(),fileUrl=endpoint){
-  const env={path,images,fileUrl,headings:[]}
-  try {return {html:md.render(text,env),headings:env.headings}}
+export function renderDoc(text,path,images=new Map(),fileUrl=endpoint,pictures){
+  const env={path,images,fileUrl,headings:[],pictures}
+  try {return {html:md.render(text,env),headings:env.headings,lead:env.lead}}
   catch {return {html:'<pre>'+escape(text)+'</pre>',headings:[]}}
 }

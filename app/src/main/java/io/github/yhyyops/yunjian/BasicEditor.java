@@ -17,8 +17,8 @@ import org.json.*;
 
 /** An independent, WebView-free way to edit local files and synchronize with GitHub. */
 final class BasicEditor {
-    private static final int INK = 0xff18223d, MUTED = 0xff53617d, BLUE = 0xff4354da;
-    private static final int PAPER = 0xfff4f6fc, TINT = 0xffe9edff;
+    private static final int INK = 0xff18223d, MUTED = 0xff53617d, BLUE = 0xff235ae6;
+    private static final int PAPER = 0xfff4f9ff, TINT = 0xffe8f2ff;
     private final MainActivity owner;
     private final Workbench desk;
     private final Executor executor;
@@ -72,7 +72,7 @@ final class BasicEditor {
         b.setMinimumHeight(0);
         b.setPadding(dp(13), 0, dp(13), 0);
         b.setTextColor(primary ? Color.WHITE : BLUE);
-        b.setBackground(fill(primary ? BLUE : TINT, 11));
+        b.setBackground(fill(primary ? BLUE : TINT, 22));
         b.setOnClickListener(v -> { if (!busy) action.run(); });
         return b;
     }
@@ -96,7 +96,8 @@ final class BasicEditor {
         editor = null;
         original = null;
         frame.removeAllViews();
-        frame.setBackgroundColor(PAPER);
+        frame.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xffdbf2ff, PAPER, 0xffeaf7fa}));
         column = new LinearLayout(owner);
         column.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(owner.getResources().getConfiguration().screenWidthDp >= 700 ? 30 : 12);
@@ -239,7 +240,7 @@ final class BasicEditor {
         TextView note = label(info + "可离线编辑和提交。打开仓库后点「Git 同步」拉取或推送代码。", 14, MUTED, false);
         note.setLineSpacing(dp(4), 1);
         note.setPadding(dp(16), dp(12), dp(16), dp(12));
-        note.setBackground(fill(TINT, 14));
+        note.setBackground(fill(0xc4ffffff, 14));
         place(column, note, -1, -2, 0, 0, 10);
 
         request("repositories", json(), json(), data -> {

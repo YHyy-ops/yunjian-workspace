@@ -21,9 +21,9 @@ python3 -m playwright install chromium
 python3 tests/ui.py
 ```
 
-文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。运行后可查看 `build/screens`。不会调用任何个人账号。
+文件和 Git 集成测试使用临时目录、独立仓库和模拟远端，覆盖首次提交、选择性提交、旧版本拒绝、快进、非冲突合并及冲突预检。界面测试使用本地 Java 后端、合成文档和临时 Git 裸仓库。测试从界面克隆、提交、推送，再用第二个工作副本检验提交并写入新内容，最后从界面拉取，核对编辑器包含两端的修改。界面回归还会检查收藏、换封面、三种背景、文稿翻页、分栏位置、图片返回和逐段提交，并核对切换文件或刷新后跳过的片段仍在工作区。运行后可查看 `build/screens`。不会调用任何个人账号。
 
-如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk downloads/Yunjian-Workspace-1.0.5.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
+如需直接验证正式包内的界面资源，可使用 `python3 tests/ui.py --apk build/Yunjian-Workspace-1.1.0.apk`，版本变化时请替换文件名。这会从 APK 中读取界面，在 Chromium 中连接临时 Java 测试后端。Android 原生启动与触摸需另行在模拟器或设备上验证。
 
 如需在联网环境验证公开仓库，执行 `python3 tools/build.py --github`，它只读取项目元数据、克隆和检查状态。加 `--update` 可在实际收到 Git 对象后中止另一次临时克隆、检查目录清理，并核对版本清单。随后按安卓客户端相同的 HTTPS 跳转策略匿名下载已发布的 APK，验证进度、长度和 SHA-256。
 
@@ -80,9 +80,30 @@ ANDROID_SERIAL=emulator-5554 python3 tools/native_ui.py
 export YUNJIAN_STORE=/private/path/yunjian.p12
 read -rs -p '签名密码 ' YUNJIAN_PASSWORD
 export YUNJIAN_PASSWORD
-python3 tools/build.py --release
-unset YUNJIAN_PASSWORD
+python3 tools/build.py --check-signer && python3 tools/build.py --release
+unset YUNJIAN_PASSWORD YUNJIAN_STORE
 ```
+
+云端构建时也可在私密变量中设置 `YUNJIAN_STORE_B64` 和 `YUNJIAN_PASSWORD`。前者为原 PKCS12 的 Base64 内容，和 `YUNJIAN_STORE` 二选一。Base64 仍是私钥材料，禁止写入聊天、仓库、普通环境配置或构建日志。脚本在编译前移除子进程不需要的签名变量，仅在签名阶段使用私有临时目录，并对照既有证书指纹核验。
+
+### 在另一台机器签名
+
+可以把签名密钥留在原设备。保留本次构建的未签名文件，签名完成前不要重新编译覆盖它。下面的示例使用 Android Build Tools 中的 apksigner，按提示在本机输入密码。
+
+```sh
+python3 tools/build.py --unsigned
+python3 tests/ui.py --apk build/Yunjian-Workspace-1.1.0-unsigned.apk
+apksigner sign --ks /private/path/yunjian.p12 --ks-key-alias yunjian \
+  --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+  --v4-signing-enabled false --out Yunjian-Workspace-1.1.0.apk \
+  build/Yunjian-Workspace-1.1.0-unsigned.apk
+python3 tools/verify_release.py --import-signed Yunjian-Workspace-1.1.0.apk
+python3 tools/verify_release.py --manifest build/latest.json
+```
+
+跨机器只需传递 APK。导入命令验证正式签名、包信息、权限和对齐，并逐项比对原构建内容，成功后在 `build/` 生成 APK、摘要和清单。未签名包和调试包均不能发布。
+
+### 发布核对
 
 1. 用 `apksigner verify --verbose --print-certs` 核对签名证书，再用 `zipalign -c -P 16 4` 验证对齐。使用与之前相同的证书。用测试设备分别进行首次安装、覆盖安装和数据保留测试。
 2. 创建 `v主版本.次版本.补丁号` 的 GitHub Release 草稿。优先使用附件发布 `build/Yunjian-Workspace-版本号.apk` 及同名的 `.sha256` 校验文件。若附件接口不可用，将这两个文件单独复制到仓库的 `downloads/` 目录并提交到 `main`。仅添加正式签名的文件，每个版本使用新文件名。

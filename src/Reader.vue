@@ -178,6 +178,7 @@ defineExpose({jump,anchor,follow,scrollLine,measure,selectMatch,
 </script>
 <template>
   <div class="reading-view" ref="scroller" tabindex="0" :aria-label="word?'Word 阅读区':'文稿阅读区'" @scroll.passive="scroll">
+    <slot/>
     <article v-if="word" class="paper word-paper" ref="article" @load.capture="measure">
       <WordBody :doc="word"/>
     </article>

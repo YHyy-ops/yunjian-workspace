@@ -51,8 +51,8 @@ public final class TestServer {
                 if (checks == 4) return updateInfo(json("versionName", args[0], "versionCode", code,
                     "apk", "Yunjian-Workspace-" + args[0] + ".apk", "sha256", sha(new byte[0]), "bytes", 5200000), code);
                 if (checks == 5) throw new IOException("simulated network outage");
-                return updateInfo(json("versionName", "1.1.0", "versionCode", 10100,
-                  "apk", "Yunjian-Workspace-1.1.0.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
+                return updateInfo(json("versionName", "1.1.1", "versionCode", 10101,
+                  "apk", "Yunjian-Workspace-1.1.1.apk", "sha256", sha(new byte[0]), "bytes", 5200000,
                   "repositoryDownload", checks > 1), code);
             }
             @Override public String origin(String name) {
@@ -90,6 +90,22 @@ public final class TestServer {
                             JSONObject params = q.getJSONObject("params");
                             Path path = desk.files(params.getString("repo")).wordFile(params.getString("path"));
                             byte[] image = DocxReader.image(path,params.getString("entry"));
+                            data = json("image",java.util.Base64.getEncoder().encodeToString(image));
+                        } else if (route.equals("testChapters")) {
+                            Path chart = desk.files(welcome).wordFile("观察笔记.docx");
+                            byte[] image = DocxReader.image(chart, "word/media/line.png");
+                            desk.importFile(welcome, "水温.png", new ByteArrayInputStream(image));
+                            for (int n : new int[]{1, 2}) {
+                                String chapter = "# 观测 " + n + "\n\n![各时段水温](水温.png)\n\n"
+                                    + "上午记录\n\n从南岸出发。\n\n下午记录\n";
+                                desk.importFile(welcome, "0" + n + ".md", new ByteArrayInputStream(chapter.getBytes(UTF8)));
+                            }
+                            data = json("repo", welcome);
+                        } else if (route.equals("testImage")) {
+                            JSONObject params = q.getJSONObject("params");
+                            require(params.getString("repo").equals(welcome) && params.getString("path").equals("水温.png"),
+                                    404, "测试图片不存在");
+                            byte[] image = Files.readAllBytes(desk.files(welcome).resolve("水温.png"));
                             data = json("image",java.util.Base64.getEncoder().encodeToString(image));
                         } else if (route.equals("testOtherDevice")) data = otherDevice(temp, remote);
                         else if (route.equals("updateNow")) {

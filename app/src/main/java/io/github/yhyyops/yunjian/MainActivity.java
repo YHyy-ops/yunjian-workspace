@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         container = new FrameLayout(this);
-        container.setBackgroundColor(0xfff6f8fc);
+        container.setBackgroundColor(0xfff3f8fd);
         setContentView(container);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
             }
         });
         web.addJavascriptInterface(new Bridge(), "Yunjian");
-        web.setBackgroundColor(0xfff6f8fc);
+        web.setBackgroundColor(0xfff3f8fd);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         container.removeAllViews();
         container.addView(web);
